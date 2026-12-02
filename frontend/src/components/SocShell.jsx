@@ -1,7 +1,7 @@
 import React from 'react'
 
 const NAV_ITEMS = [
-  { id: 'scanner', label: 'Threat Scanner', badge: 'Live UI' },
+  { id: 'scanner', label: 'Threat Scanner', badge: 'Connected' },
   { id: 'history', label: 'Scan History', badge: null },
   { id: 'telemetry', label: 'SOC Telemetry', badge: 'Mod 9+' },
 ]
@@ -11,8 +11,11 @@ export default function SocShell({
   setActiveNav,
   darkMode,
   setDarkMode,
+  apiHealth,
   children,
 }) {
+  const isHealthy = apiHealth?.status === 'healthy'
+
   return (
     <div
       className={
@@ -60,8 +63,16 @@ export default function SocShell({
                   : 'hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs text-slate-700 md:flex'
               }
             >
-              <span className="h-2 w-2 rounded-full bg-amber-400" />
-              <span>Engine: Pending Mod 5–6</span>
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isHealthy ? 'bg-emerald-400' : 'bg-rose-400'
+                }`}
+              />
+              <span>
+                {isHealthy
+                  ? `API Online (v${apiHealth.version})`
+                  : 'API Disconnected'}
+              </span>
             </div>
 
             <button

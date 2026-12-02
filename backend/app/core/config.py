@@ -5,10 +5,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "DIGITAL SCAM SHIELD API"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     environment: str = "development"
     api_v1_prefix: str = "/api/v1"
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    database_path: str = "data/scans.db"
 
     model_config = SettingsConfigDict(
         env_file=".env",

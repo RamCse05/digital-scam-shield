@@ -1,8 +1,17 @@
-import React, { useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import SocShell from './components/SocShell'
-import { INITIAL_RECENT_SCANS } from './data/previewScans'
+import {
+  fetchApiHealth,
+  fetchScanHistory,
+  submitScanAnalysis,
+} from './api/client'
 
-const CHANNELS = ['URL', 'SMS / WhatsApp', 'Email', 'Screenshot OCR']
+const CHANNELS = [
+  { id: 'url', label: 'URL' },
+  { id: 'message', label: 'SMS / WhatsApp' },
+  { id: 'email', label: 'Email' },
+  { id: 'screenshot', label: 'Screenshot OCR' },
+]
 
 const RISK_STYLES = {
   Safe: 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/35',
@@ -14,50 +23,85 @@ const RISK_STYLES = {
 export default function App() {
   const [darkMode, setDarkMode] = useState(true)
   const [activeNav, setActiveNav] = useState('scanner')
-  const [channel, setChannel] = useState('URL')
+  const [channel, setChannel] = useState('url')
   const [inputValue, setInputValue] = useState('')
   const [selectedFileName, setSelectedFileName] = useState('')
-  const [selectedScan, setSelectedScan] = useState(INITIAL_RECENT_SCANS[0])
-  const [statusNotice, setStatusNotice] = useState(
-    'UI layout ready (Module 4). Live FastAPI detection connects in Module 5 & Module 6.'
-  )
+  const [apiHealth, setApiHealth] = useState(null)
+  const [historyData, setHistoryData] = useState({
+    total_scans: 0,
+    high_or_critical_count: 0,
+    average_risk_score: 0,
+    items: [],
+  })
+  const [selectedScan, setSelectedScan] = useState(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [statusNotice, setStatusNotice] = useState('Connecting to FastAPI backend...')
+  const [errorMessage, setErrorMessage] = useState('')
 
-  const summary = useMemo(() => {
-    const total = INITIAL_RECENT_SCANS.length
-    const elevated = INITIAL_RECENT_SCANS.filter((s) =>
-      ['High Risk', 'Critical'].includes(s.riskLevel)
-    ).length
-    const avgScore = Math.round(
-      INITIAL_RECENT_SCANS.reduce((acc, item) => acc + item.riskScore, 0) / total
-    )
-    return { total, elevated, avgScore }
+  const loadBackendState = useCallback(async () => {
+    try {
+      const [health, history] = await Promise.all([
+        fetchApiHealth(),
+        fetchScanHistory(25),
+      ])
+      setApiHealth(health)
+      setHistoryData(history)
+      if (history.items.length > 0) {
+        setSelectedScan((prev) => prev || history.items[0])
+      }
+      setStatusNotice('Connected to FastAPI backend. Ready for submission.')
+      setErrorMessage('')
+    } catch (err) {
+      setApiHealth(null)
+      setErrorMessage(
+        `Backend unreachable (${err.message}). Ensure Uvicorn is running on 127.0.0.1:8000.`
+      )
+    }
   }, [])
+
+  useEffect(() => {
+    loadBackendState()
+  }, [loadBackendState])
 
   const cardClass = darkMode
     ? 'rounded-xl border border-slate-800 bg-slate-900/75 p-5'
     : 'rounded-xl border border-slate-200 bg-white p-5 shadow-xs'
 
-  const handlePreviewSubmit = (e) => {
+  const handleAnalyzeSubmit = async (e) => {
     e.preventDefault()
-    if (channel === 'Screenshot OCR') {
+    setErrorMessage('')
+
+    if (channel === 'screenshot') {
       if (!selectedFileName) {
-        setStatusNotice('Select a screenshot image file first to preview OCR staging.')
+        setErrorMessage('Select a PNG, JPG, or WEBP screenshot first.')
         return
       }
       setStatusNotice(
-        `Staged screenshot "${selectedFileName}" for OCR pipeline (backend endpoint added in Modules 5–7).`
+        `Screenshot "${selectedFileName}" selected. Multipart OCR endpoint will be enabled in Module 7.`
       )
       return
     }
 
     if (!inputValue.trim()) {
-      setStatusNotice(`Enter ${channel} content before triggering a scan preview.`)
+      setErrorMessage('Please enter content before running analysis.')
       return
     }
 
-    setStatusNotice(
-      `Captured ${channel} input (${inputValue.trim().length} chars). Real scoring will run once FastAPI /api/v1/analyze is wired in Module 5.`
-    )
+    setIsSubmitting(true)
+    try {
+      const result = await submitScanAnalysis({
+        channel,
+        content: inputValue.trim(),
+      })
+      setSelectedScan(result)
+      setInputValue('')
+      setStatusNotice(`Scan ${result.scan_id} processed and persisted via FastAPI.`)
+      await loadBackendState()
+    } catch (err) {
+      setErrorMessage(err.message)
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -66,19 +110,23 @@ export default function App() {
       setActiveNav={setActiveNav}
       darkMode={darkMode}
       setDarkMode={setDarkMode}
+      apiHealth={apiHealth}
     >
       <div className="space-y-6">
+        {/* KPI Summary Cards */}
         <section
           aria-label="Security Summary"
           className="grid grid-cols-1 gap-4 sm:grid-cols-3"
         >
           <div className={cardClass}>
             <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Sample Scans Loaded
+              Total Persisted Scans
             </p>
-            <p className="mt-2 font-mono text-2xl font-bold">{summary.total}</p>
+            <p className="mt-2 font-mono text-2xl font-bold">
+              {historyData.total_scans}
+            </p>
             <p className="mt-1 text-xs text-slate-400">
-              Preview fixtures prior to DB wiring
+              Stored in FastAPI dev database
             </p>
           </div>
 
@@ -87,10 +135,10 @@ export default function App() {
               High / Critical Alerts
             </p>
             <p className="mt-2 font-mono text-2xl font-bold text-rose-400">
-              {summary.elevated}
+              {historyData.high_or_critical_count}
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              Requires immediate user caution
+              Elevated threat detections
             </p>
           </div>
 
@@ -99,7 +147,7 @@ export default function App() {
               Average Risk Score
             </p>
             <p className="mt-2 font-mono text-2xl font-bold text-cyan-400">
-              {summary.avgScore} / 100
+              {historyData.average_risk_score} / 100
             </p>
             <p className="mt-1 text-xs text-slate-400">
               Scale: Safe, Suspicious, High Risk, Critical
@@ -116,8 +164,8 @@ export default function App() {
                     Analyze Suspicious Content
                   </h1>
                   <p className="text-xs text-slate-400">
-                    Submit URLs, SMS/WhatsApp messages, emails, or screenshots
-                    for explainable risk assessment.
+                    Submit URLs, SMS/WhatsApp messages, or emails to the FastAPI
+                    analysis pipeline.
                   </p>
                 </div>
               </div>
@@ -125,28 +173,29 @@ export default function App() {
               <div className="mt-4 flex flex-wrap gap-2">
                 {CHANNELS.map((tab) => (
                   <button
-                    key={tab}
+                    key={tab.id}
                     type="button"
                     onClick={() => {
-                      setChannel(tab)
+                      setChannel(tab.id)
                       setInputValue('')
                       setSelectedFileName('')
+                      setErrorMessage('')
                     }}
                     className={
-                      channel === tab
+                      channel === tab.id
                         ? 'cursor-pointer rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950'
                         : darkMode
                           ? 'cursor-pointer rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700'
                           : 'cursor-pointer rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-200'
                     }
                   >
-                    {tab}
+                    {tab.label}
                   </button>
                 ))}
               </div>
 
-              <form onSubmit={handlePreviewSubmit} className="mt-4 space-y-4">
-                {channel === 'Screenshot OCR' ? (
+              <form onSubmit={handleAnalyzeSubmit} className="mt-4 space-y-4">
+                {channel === 'screenshot' ? (
                   <div>
                     <label
                       htmlFor="screenshot-input"
@@ -171,9 +220,9 @@ export default function App() {
                       htmlFor="scam-input"
                       className="block text-xs font-medium text-slate-300"
                     >
-                      {channel === 'URL'
+                      {channel === 'url'
                         ? 'Suspicious URL (passive inspection only)'
-                        : `${channel} Content`}
+                        : 'Suspicious Text / Email Content'}
                     </label>
                     <textarea
                       id="scam-input"
@@ -181,7 +230,7 @@ export default function App() {
                       value={inputValue}
                       onChange={(e) => setInputValue(e.target.value)}
                       placeholder={
-                        channel === 'URL'
+                        channel === 'url'
                           ? 'Paste suspicious link (e.g., http://example-kyc-alert.test/verify)'
                           : 'Paste suspicious SMS, WhatsApp message, email body, or banking alert...'
                       }
@@ -194,77 +243,86 @@ export default function App() {
                   </div>
                 )}
 
+                {errorMessage && (
+                  <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {errorMessage}
+                  </p>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="text-xs text-cyan-400">{statusNotice}</p>
                   <button
                     type="submit"
-                    className="cursor-pointer rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                    disabled={isSubmitting}
+                    className="cursor-pointer rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
                   >
-                    Stage Scan Preview
+                    {isSubmitting ? 'Analyzing...' : 'Analyze via API'}
                   </button>
                 </div>
               </form>
             </section>
 
-            <section className={cardClass} aria-label="Analysis Result Breakdown">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <span className="font-mono text-xs text-slate-400">
-                    {selectedScan.id} • {selectedScan.channel} •{' '}
-                    {selectedScan.timestamp}
-                  </span>
-                  <h2 className="mt-1 text-base font-semibold">
-                    {selectedScan.category}
-                  </h2>
-                  <p className="mt-0.5 font-mono text-xs text-slate-400 break-all">
-                    {selectedScan.target}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="text-right">
-                    <div className="text-xs text-slate-400">Risk Score</div>
-                    <div className="font-mono text-xl font-bold">
-                      {selectedScan.riskScore}/100
-                    </div>
+            {selectedScan && (
+              <section className={cardClass} aria-label="Analysis Result Breakdown">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <span className="font-mono text-xs text-slate-400">
+                      {selectedScan.scan_id} • {selectedScan.channel.toUpperCase()} •{' '}
+                      {selectedScan.engine_stage}
+                    </span>
+                    <h2 className="mt-1 text-base font-semibold">
+                      {selectedScan.scam_category}
+                    </h2>
+                    <p className="mt-0.5 font-mono text-xs text-slate-400 break-all">
+                      {selectedScan.target_preview}
+                    </p>
                   </div>
-                  <span
-                    className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ${
-                      RISK_STYLES[selectedScan.riskLevel] || RISK_STYLES.Suspicious
-                    }`}
-                  >
-                    {selectedScan.riskLevel}
-                  </span>
-                </div>
-              </div>
 
-              <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Suspicious Indicators & Explanation
-                  </h3>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-300">
-                    {selectedScan.explanation}
-                  </p>
-                  <ul className="mt-3 list-disc space-y-1.5 pl-4 text-xs text-slate-300">
-                    {selectedScan.indicators.map((ind) => (
-                      <li key={ind}>{ind}</li>
-                    ))}
-                  </ul>
+                  <div className="flex items-center gap-3">
+                    <div className="text-right">
+                      <div className="text-xs text-slate-400">Risk Score</div>
+                      <div className="font-mono text-xl font-bold">
+                        {selectedScan.risk_score}/100
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ${
+                        RISK_STYLES[selectedScan.risk_level] || RISK_STYLES.Suspicious
+                      }`}
+                    >
+                      {selectedScan.risk_level}
+                    </span>
+                  </div>
                 </div>
 
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Recommended Safety Actions
-                  </h3>
-                  <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-slate-300">
-                    {selectedScan.recommendations.map((rec) => (
-                      <li key={rec}>{rec}</li>
-                    ))}
-                  </ul>
+                <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Indicators & Explanation
+                    </h3>
+                    <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                      {selectedScan.explanation}
+                    </p>
+                    <ul className="mt-3 list-disc space-y-1.5 pl-4 text-xs text-slate-300">
+                      {selectedScan.indicators.map((ind) => (
+                        <li key={ind}>{ind}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Recommended Safety Actions
+                    </h3>
+                    <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-slate-300">
+                      {selectedScan.recommendations.map((rec) => (
+                        <li key={rec}>{rec}</li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
-              </div>
-            </section>
+              </section>
+            )}
           </>
         )}
 
@@ -272,51 +330,55 @@ export default function App() {
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-base font-semibold">Recent Scan History</h2>
             <span className="text-xs text-slate-400">
-              Click a row to inspect details
+              {historyData.items.length === 0
+                ? 'No scans submitted yet'
+                : 'Click a row to inspect details'}
             </span>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="py-2.5 pr-4">Scan ID</th>
-                  <th className="py-2.5 pr-4">Channel</th>
-                  <th className="py-2.5 pr-4">Category</th>
-                  <th className="py-2.5 pr-4">Score</th>
-                  <th className="py-2.5">Risk Level</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {INITIAL_RECENT_SCANS.map((item) => (
-                  <tr
-                    key={item.id}
-                    onClick={() => {
-                      setSelectedScan(item)
-                      setActiveNav('scanner')
-                    }}
-                    className="cursor-pointer hover:bg-slate-800/40"
-                  >
-                    <td className="py-2.5 pr-4 font-mono">{item.id}</td>
-                    <td className="py-2.5 pr-4">{item.channel}</td>
-                    <td className="py-2.5 pr-4">{item.category}</td>
-                    <td className="py-2.5 pr-4 font-mono">
-                      {item.riskScore}/100
-                    </td>
-                    <td className="py-2.5">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
-                          RISK_STYLES[item.riskLevel] || RISK_STYLES.Suspicious
-                        }`}
-                      >
-                        {item.riskLevel}
-                      </span>
-                    </td>
+          {historyData.items.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400">
+                    <th className="py-2.5 pr-4">Scan ID</th>
+                    <th className="py-2.5 pr-4">Channel</th>
+                    <th className="py-2.5 pr-4">Category</th>
+                    <th className="py-2.5 pr-4">Score</th>
+                    <th className="py-2.5">Risk Level</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {historyData.items.map((item) => (
+                    <tr
+                      key={item.scan_id}
+                      onClick={() => {
+                        setSelectedScan(item)
+                        setActiveNav('scanner')
+                      }}
+                      className="cursor-pointer hover:bg-slate-800/40"
+                    >
+                      <td className="py-2.5 pr-4 font-mono">{item.scan_id}</td>
+                      <td className="py-2.5 pr-4 uppercase">{item.channel}</td>
+                      <td className="py-2.5 pr-4">{item.scam_category}</td>
+                      <td className="py-2.5 pr-4 font-mono">
+                        {item.risk_score}/100
+                      </td>
+                      <td className="py-2.5">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+                            RISK_STYLES[item.risk_level] || RISK_STYLES.Suspicious
+                          }`}
+                        >
+                          {item.risk_level}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
         {activeNav === 'telemetry' && (
