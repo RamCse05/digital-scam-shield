@@ -1,0 +1,35 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dss-backend
+    environment:
+      - ENVIRONMENT=production
+      - DATABASE_PATH=/app/data/scans.db
+      - ALLOWED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080
+    volumes:
+      - dss_data:/app/data
+    networks:
+      - dss_net
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: dss-frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - backend
+    networks:
+      - dss_net
+    restart: unless-stopped
+
+networks:
+  dss_net:
+    driver: bridge
+
+volumes:
+  dss_data:
