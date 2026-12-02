@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, Query, status
 from app.core.config import Settings, get_settings
 from app.db.database import ScanRepository
+from app.detection.engine import analyze_scan_request
 from app.schemas.scan import (
     ScanAnalyzeRequest,
     ScanHistoryResponse,
     ScanResult,
 )
-from app.services.baseline_analyzer import run_baseline_analysis
 
 router = APIRouter(prefix="/scans", tags=["Scans"])
 
@@ -19,13 +19,13 @@ def get_repository(settings: Settings = Depends(get_settings)) -> ScanRepository
     "/analyze",
     response_model=ScanResult,
     status_code=status.HTTP_201_CREATED,
-    summary="Submit Content for Passive Scam Analysis",
+    summary="Submit Content for Explainable Scam Detection",
 )
 def analyze_submission(
     payload: ScanAnalyzeRequest,
     repo: ScanRepository = Depends(get_repository),
 ) -> ScanResult:
-    result = run_baseline_analysis(payload)
+    result = analyze_scan_request(payload)
     return repo.save_scan(result)
 
 
