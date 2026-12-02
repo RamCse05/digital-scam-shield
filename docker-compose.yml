@@ -10,11 +10,22 @@ services:
       - AWS_REGION=ap-southeast-1
       - DYNAMODB_TABLE_NAME=digital-scam-shield-scans
       - DATABASE_PATH=/app/data/scans.db
-      - ALLOWED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080
+      - ALLOWED_ORIGINS=http://52.74.191.62,http://127.0.0.1,http://localhost
     volumes:
       - dss_data:/app/data
     networks:
       - dss_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
   frontend:
@@ -23,11 +34,17 @@ services:
       dockerfile: Dockerfile
     container_name: dss-frontend
     ports:
-      - "127.0.0.1:8080:80"
+      - "0.0.0.0:80:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     networks:
       - dss_net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
 networks:

@@ -1,3 +1,6 @@
+import json
+import logging
+import time
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes.health import router as health_router
@@ -5,6 +8,13 @@ from app.api.routes.scans import router as scans_router
 from app.core.config import get_settings
 
 settings = get_settings()
+
+logger = logging.getLogger("dss.audit")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
 
 app = FastAPI(
     title=settings.app_name,
@@ -28,12 +38,29 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def add_security_headers(request: Request, call_next) -> Response:
+async def security_and_audit_middleware(request: Request, call_next) -> Response:
+    start = time.perf_counter()
     response = await call_next(request)
+    duration_ms = round((time.perf_counter() - start) * 1000, 2)
+
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Cache-Control"] = "no-store"
+
+    logger.info(
+        json.dumps(
+            {
+                "service": "digital-scam-shield-api",
+                "environment": settings.environment,
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": response.status_code,
+                "duration_ms": duration_ms,
+                "storage_backend": settings.storage_backend,
+            }
+        )
+    )
     return response
 
 
