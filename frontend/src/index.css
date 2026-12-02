@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    @apply antialiased selection:bg-cyan-500/20 selection:text-cyan-400;
+  }
+}
