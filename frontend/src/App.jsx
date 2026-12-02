@@ -4,6 +4,7 @@ import {
   fetchApiHealth,
   fetchScanHistory,
   submitScanAnalysis,
+  submitScreenshotScan,
 } from './api/client'
 
 const CHANNELS = [
@@ -25,7 +26,7 @@ export default function App() {
   const [activeNav, setActiveNav] = useState('scanner')
   const [channel, setChannel] = useState('url')
   const [inputValue, setInputValue] = useState('')
-  const [selectedFileName, setSelectedFileName] = useState('')
+  const [selectedFile, setSelectedFile] = useState(null)
   const [apiHealth, setApiHealth] = useState(null)
   const [historyData, setHistoryData] = useState({
     total_scans: 0,
@@ -72,13 +73,24 @@ export default function App() {
     setErrorMessage('')
 
     if (channel === 'screenshot') {
-      if (!selectedFileName) {
-        setErrorMessage('Select a PNG, JPG, or WEBP screenshot first.')
+      if (!selectedFile) {
+        setErrorMessage('Select a PNG, JPG, or WEBP screenshot first (max 5 MB).')
         return
       }
-      setStatusNotice(
-        `Screenshot "${selectedFileName}" selected. Multipart OCR endpoint will be enabled in Module 7.`
-      )
+      setIsSubmitting(true)
+      try {
+        const result = await submitScreenshotScan(selectedFile)
+        setSelectedScan(result)
+        setSelectedFile(null)
+        const fileInput = document.getElementById('screenshot-input')
+        if (fileInput) fileInput.value = ''
+        setStatusNotice(`OCR completed and persisted scan ${result.scan_id}.`)
+        await loadBackendState()
+      } catch (err) {
+        setErrorMessage(err.message)
+      } finally {
+        setIsSubmitting(false)
+      }
       return
     }
 
@@ -113,7 +125,6 @@ export default function App() {
       apiHealth={apiHealth}
     >
       <div className="space-y-6">
-        {/* KPI Summary Cards */}
         <section
           aria-label="Security Summary"
           className="grid grid-cols-1 gap-4 sm:grid-cols-3"
@@ -164,8 +175,8 @@ export default function App() {
                     Analyze Suspicious Content
                   </h1>
                   <p className="text-xs text-slate-400">
-                    Submit URLs, SMS/WhatsApp messages, or emails to the FastAPI
-                    analysis pipeline.
+                    Submit URLs, SMS/WhatsApp messages, emails, or screenshots
+                    for OCR and explainable risk scoring.
                   </p>
                 </div>
               </div>
@@ -178,7 +189,7 @@ export default function App() {
                     onClick={() => {
                       setChannel(tab.id)
                       setInputValue('')
-                      setSelectedFileName('')
+                      setSelectedFile(null)
                       setErrorMessage('')
                     }}
                     className={
@@ -201,15 +212,14 @@ export default function App() {
                       htmlFor="screenshot-input"
                       className="block text-xs font-medium text-slate-300"
                     >
-                      Upload Message or Payment Screenshot (PNG, JPG, WEBP)
+                      Upload Message or Payment Screenshot (PNG, JPG, WEBP — max 5 MB)
                     </label>
                     <input
                       id="screenshot-input"
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
                       onChange={(e) => {
-                        const file = e.target.files?.[0]
-                        setSelectedFileName(file ? file.name : '')
+                        setSelectedFile(e.target.files?.[0] || null)
                       }}
                       className="mt-2 block w-full text-xs text-slate-400 file:mr-4 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-800 file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-cyan-400 hover:file:bg-slate-700"
                     />
@@ -276,6 +286,11 @@ export default function App() {
                     <p className="mt-0.5 font-mono text-xs text-slate-400 break-all">
                       {selectedScan.target_preview}
                     </p>
+                    {selectedScan.extracted_text_preview && (
+                      <p className="mt-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-[11px] text-cyan-300">
+                        OCR Text: {selectedScan.extracted_text_preview}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-3">

@@ -30,3 +30,13 @@ export async function submitScanAnalysis({ channel, content }) {
   })
   return handleResponse(res)
 }
+
+export async function submitScreenshotScan(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const res = await fetch(`${API_BASE}/scans/analyze-screenshot`, {
+    method: 'POST',
+    body: formData,
+  })
+  return handleResponse(res)
+}

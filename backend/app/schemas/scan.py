@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Literal
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 ScanChannel = Literal["url", "message", "email", "screenshot"]
@@ -39,6 +39,7 @@ class ScanResult(BaseModel):
     recommendations: List[str]
     engine_stage: str
     created_at_utc: datetime
+    extracted_text_preview: Optional[str] = None
 
 
 class ScanHistoryResponse(BaseModel):

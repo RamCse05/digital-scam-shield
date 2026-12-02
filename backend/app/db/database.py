@@ -31,10 +31,16 @@ class ScanRepository:
                     explanation TEXT NOT NULL,
                     recommendations_json TEXT NOT NULL,
                     engine_stage TEXT NOT NULL,
-                    created_at_utc TEXT NOT NULL
+                    created_at_utc TEXT NOT NULL,
+                    extracted_text_preview TEXT
                 )
                 """
             )
+            columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(scans)").fetchall()
+            }
+            if "extracted_text_preview" not in columns:
+                conn.execute("ALTER TABLE scans ADD COLUMN extracted_text_preview TEXT")
             conn.commit()
 
     def save_scan(self, result: ScanResult) -> ScanResult:
@@ -44,8 +50,9 @@ class ScanRepository:
                 INSERT INTO scans (
                     scan_id, channel, target_preview, risk_score, risk_level,
                     scam_category, indicators_json, explanation,
-                    recommendations_json, engine_stage, created_at_utc
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    recommendations_json, engine_stage, created_at_utc,
+                    extracted_text_preview
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     result.scan_id,
@@ -59,6 +66,7 @@ class ScanRepository:
                     json.dumps(result.recommendations),
                     result.engine_stage,
                     result.created_at_utc.isoformat(),
+                    result.extracted_text_preview,
                 ),
             )
             conn.commit()
@@ -90,6 +98,7 @@ class ScanRepository:
                     recommendations=json.loads(row["recommendations_json"]),
                     engine_stage=row["engine_stage"],
                     created_at_utc=row["created_at_utc"],
+                    extracted_text_preview=row["extracted_text_preview"],
                 )
             )
         return results
