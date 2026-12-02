@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
+from typing import Union
 from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from app.core.config import Settings, get_settings
 from app.db.database import ScanRepository
+from app.db.dynamo_repository import DynamoDBScanRepository
 from app.detection.engine import analyze_scan_request, evaluate_content
 from app.schemas.scan import (
     ScanAnalyzeRequest,
@@ -18,8 +20,15 @@ from app.services.ocr_service import (
 
 router = APIRouter(prefix="/scans", tags=["Scans"])
 
+RepositoryType = Union[ScanRepository, DynamoDBScanRepository]
 
-def get_repository(settings: Settings = Depends(get_settings)) -> ScanRepository:
+
+def get_repository(settings: Settings = Depends(get_settings)) -> RepositoryType:
+    if settings.storage_backend == "dynamodb":
+        return DynamoDBScanRepository(
+            table_name=settings.dynamodb_table_name,
+            region_name=settings.aws_region,
+        )
     return ScanRepository(settings.database_path)
 
 
@@ -31,7 +40,7 @@ def get_repository(settings: Settings = Depends(get_settings)) -> ScanRepository
 )
 def analyze_submission(
     payload: ScanAnalyzeRequest,
-    repo: ScanRepository = Depends(get_repository),
+    repo: RepositoryType = Depends(get_repository),
 ) -> ScanResult:
     result = analyze_scan_request(payload)
     return repo.save_scan(result)
@@ -45,9 +54,8 @@ def analyze_submission(
 )
 async def analyze_screenshot(
     file: UploadFile = File(...),
-    repo: ScanRepository = Depends(get_repository),
+    repo: RepositoryType = Depends(get_repository),
 ) -> ScanResult:
-    # Read bounded chunks so oversized uploads fail early without buffering huge payloads
     chunks = []
     total_read = 0
     while True:
@@ -105,7 +113,7 @@ async def analyze_screenshot(
 )
 def list_scan_history(
     limit: int = Query(default=25, ge=1, le=100),
-    repo: ScanRepository = Depends(get_repository),
+    repo: RepositoryType = Depends(get_repository),
 ) -> ScanHistoryResponse:
     items = repo.list_scans(limit=limit)
     total = len(items)

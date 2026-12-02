@@ -5,5 +5,6 @@ pydantic-settings==2.6.1
 python-multipart==0.0.17
 Pillow==11.0.0
 pytesseract==0.3.13
+boto3==1.35.76
 pytest==8.3.4
 httpx==0.28.1

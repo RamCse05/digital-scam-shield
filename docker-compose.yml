@@ -6,6 +6,9 @@ services:
     container_name: dss-backend
     environment:
       - ENVIRONMENT=production
+      - STORAGE_BACKEND=dynamodb
+      - AWS_REGION=ap-southeast-1
+      - DYNAMODB_TABLE_NAME=digital-scam-shield-scans
       - DATABASE_PATH=/app/data/scans.db
       - ALLOWED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080
     volumes:
