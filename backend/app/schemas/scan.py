@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 ScanChannel = Literal["url", "message", "email", "screenshot"]
@@ -27,6 +27,18 @@ class ScanAnalyzeRequest(BaseModel):
         return cleaned
 
 
+class VirusTotalReport(BaseModel):
+    ioc_type: Literal["url", "domain"]
+    indicator: str
+    malicious: int = 0
+    suspicious: int = 0
+    harmless: int = 0
+    undetected: int = 0
+    reputation: int = 0
+    cache_hit: bool = False
+    checked_at_utc: str
+
+
 class ScanResult(BaseModel):
     scan_id: str
     channel: ScanChannel
@@ -40,6 +52,7 @@ class ScanResult(BaseModel):
     engine_stage: str
     created_at_utc: datetime
     extracted_text_preview: Optional[str] = None
+    threat_intel: Optional[Dict[str, Any]] = None
 
 
 class ScanHistoryResponse(BaseModel):

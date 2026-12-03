@@ -4,6 +4,8 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: dss-backend
+    env_file:
+      - .env
     environment:
       - ENVIRONMENT=production
       - STORAGE_BACKEND=dynamodb
@@ -11,6 +13,10 @@ services:
       - DYNAMODB_TABLE_NAME=digital-scam-shield-scans
       - DATABASE_PATH=/app/data/scans.db
       - ALLOWED_ORIGINS=http://52.74.191.62,http://127.0.0.1,http://localhost
+      - VIRUSTOTAL_API_KEY=${VIRUSTOTAL_API_KEY}
+      - VIRUSTOTAL_CACHE_TTL_SECONDS=${VIRUSTOTAL_CACHE_TTL_SECONDS:-86400}
+      - URLSCAN_API_KEY=${URLSCAN_API_KEY}
+      - SANDBOX_CACHE_TTL_SECONDS=${SANDBOX_CACHE_TTL_SECONDS:-86400}
     volumes:
       - dss_data:/app/data
     networks:

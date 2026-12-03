@@ -1,7 +1,6 @@
 from functools import lru_cache
-from typing import List, Literal
+from typing import List, Literal, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
 
 class Settings(BaseSettings):
     app_name: str = "DIGITAL SCAM SHIELD API"
@@ -13,18 +12,16 @@ class Settings(BaseSettings):
     database_path: str = "data/scans.db"
     aws_region: str = "ap-southeast-1"
     dynamodb_table_name: str = "digital-scam-shield-scans"
+    virustotal_api_key: Optional[str] = None
+    virustotal_cache_ttl_seconds: int = 86400
+    urlscan_api_key: Optional[str] = None
+    sandbox_cache_ttl_seconds: int = 86400
 
-    model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
-        case_sensitive=False,
-        extra="ignore",
-    )
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="ignore")
 
     @property
     def cors_origins(self) -> List[str]:
-        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
-
+        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
 
 @lru_cache
 def get_settings() -> Settings:

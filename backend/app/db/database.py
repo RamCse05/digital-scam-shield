@@ -102,3 +102,9 @@ class ScanRepository:
                 )
             )
         return results
+
+    def delete_scan(self, scan_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM scans WHERE scan_id = ?", (scan_id,))
+            conn.commit()
+            return cur.rowcount > 0

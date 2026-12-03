@@ -1,10 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import SocShell from './components/SocShell'
+import HomeTelemetryView from './components/xdr/HomeTelemetryView'
 import {
+  IncidentDetailView,
+  IncidentsListView,
+} from './components/xdr/IncidentsViews'
+import {
+  deleteScanRecord,
   fetchApiHealth,
   fetchScanHistory,
+  requestSandboxDetonation,
+  requestThreatIntelEnrichment,
   submitScanAnalysis,
   submitScreenshotScan,
+  triggerSoarAction,
 } from './api/client'
 
 const CHANNELS = [
@@ -14,16 +23,12 @@ const CHANNELS = [
   { id: 'screenshot', label: 'Screenshot OCR' },
 ]
 
-const RISK_STYLES = {
-  Safe: 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/35',
-  Suspicious: 'bg-amber-500/15 text-amber-300 ring-amber-500/35',
-  'High Risk': 'bg-orange-500/15 text-orange-400 ring-orange-500/35',
-  Critical: 'bg-rose-500/15 text-rose-400 ring-rose-500/35',
-}
-
 export default function App() {
-  const [darkMode, setDarkMode] = useState(true)
-  const [activeNav, setActiveNav] = useState('scanner')
+  const [darkMode, setDarkMode] = useState(() => {
+    return localStorage.getItem('dss-theme') === 'dark'
+  })
+  const [activeNav, setActiveNav] = useState('home')
+  const [globalSearch, setGlobalSearch] = useState('')
   const [channel, setChannel] = useState('url')
   const [inputValue, setInputValue] = useState('')
   const [selectedFile, setSelectedFile] = useState(null)
@@ -34,29 +39,34 @@ export default function App() {
     average_risk_score: 0,
     items: [],
   })
-  const [selectedScan, setSelectedScan] = useState(null)
+  const [selectedIncident, setSelectedIncident] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [statusNotice, setStatusNotice] = useState('Connecting to FastAPI backend...')
+  const [busyAction, setBusyAction] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
+
+  useEffect(() => {
+    const root = document.documentElement
+    if (darkMode) {
+      root.classList.add('dark')
+      localStorage.setItem('dss-theme', 'dark')
+    } else {
+      root.classList.remove('dark')
+      localStorage.setItem('dss-theme', 'light')
+    }
+  }, [darkMode])
 
   const loadBackendState = useCallback(async () => {
     try {
       const [health, history] = await Promise.all([
         fetchApiHealth(),
-        fetchScanHistory(25),
+        fetchScanHistory(50),
       ])
       setApiHealth(health)
       setHistoryData(history)
-      if (history.items.length > 0) {
-        setSelectedScan((prev) => prev || history.items[0])
-      }
-      setStatusNotice('Connected to FastAPI backend. Ready for submission.')
       setErrorMessage('')
     } catch (err) {
       setApiHealth(null)
-      setErrorMessage(
-        `Backend unreachable (${err.message}). Ensure Uvicorn is running on 127.0.0.1:8000.`
-      )
+      setErrorMessage(`Backend unreachable (${err.message}).`)
     }
   }, [])
 
@@ -64,9 +74,11 @@ export default function App() {
     loadBackendState()
   }, [loadBackendState])
 
-  const cardClass = darkMode
-    ? 'rounded-xl border border-slate-800 bg-slate-900/75 p-5'
-    : 'rounded-xl border border-slate-200 bg-white p-5 shadow-xs'
+  const handleGlobalSearchSubmit = (e) => {
+    e.preventDefault()
+    setSelectedIncident(null)
+    setActiveNav('incidents')
+  }
 
   const handleAnalyzeSubmit = async (e) => {
     e.preventDefault()
@@ -74,18 +86,18 @@ export default function App() {
 
     if (channel === 'screenshot') {
       if (!selectedFile) {
-        setErrorMessage('Select a PNG, JPG, or WEBP screenshot first (max 5 MB).')
+        setErrorMessage('Select a PNG, JPG, or WEBP screenshot (max 5 MB).')
         return
       }
       setIsSubmitting(true)
       try {
         const result = await submitScreenshotScan(selectedFile)
-        setSelectedScan(result)
         setSelectedFile(null)
         const fileInput = document.getElementById('screenshot-input')
         if (fileInput) fileInput.value = ''
-        setStatusNotice(`OCR completed and persisted scan ${result.scan_id}.`)
         await loadBackendState()
+        setSelectedIncident(result)
+        setActiveNav('incidents')
       } catch (err) {
         setErrorMessage(err.message)
       } finally {
@@ -95,7 +107,7 @@ export default function App() {
     }
 
     if (!inputValue.trim()) {
-      setErrorMessage('Please enter content before running analysis.')
+      setErrorMessage('Enter a URL, message, or email before analyzing.')
       return
     }
 
@@ -105,10 +117,10 @@ export default function App() {
         channel,
         content: inputValue.trim(),
       })
-      setSelectedScan(result)
       setInputValue('')
-      setStatusNotice(`Scan ${result.scan_id} processed and persisted via FastAPI.`)
       await loadBackendState()
+      setSelectedIncident(result)
+      setActiveNav('incidents')
     } catch (err) {
       setErrorMessage(err.message)
     } finally {
@@ -116,72 +128,134 @@ export default function App() {
     }
   }
 
+  const handleEnrichScan = async (scan) => {
+    setBusyAction('enrich')
+    try {
+      const updated = await requestThreatIntelEnrichment(scan.scan_id)
+      setSelectedIncident(updated)
+      await loadBackendState()
+      return `VirusTotal enrichment updated for ${scan.scan_id}.`
+    } catch (err) {
+      return `VirusTotal lookup: ${err.message}`
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const handleDetonateScan = async (scan) => {
+    setBusyAction('detonate')
+    try {
+      const updated = await requestSandboxDetonation(scan.scan_id)
+      setSelectedIncident(updated)
+      await loadBackendState()
+      return `Sandbox detonation completed for ${scan.scan_id}.`
+    } catch (err) {
+      return `Module 12 Sandbox endpoint not wired yet (${err.message}).`
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const handleSoarAction = async (scan, actionType, payload) => {
+    setBusyAction(actionType)
+    try {
+      await triggerSoarAction(scan.scan_id, actionType, payload)
+      await loadBackendState()
+      return `Action '${actionType}' completed for ${scan.scan_id}.`
+    } catch (err) {
+      return `Modules 13–15 backend route pending (${err.message}).`
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const handleNavChange = (navId) => {
+    setActiveNav(navId)
+    if (navId !== 'incidents') {
+      setSelectedIncident(null)
+    }
+  }
+
+  const handleDeleteScan = async (scan) => {
+    setBusyAction('delete')
+    try {
+      await deleteScanRecord(scan.scan_id)
+      setSelectedIncident(null)
+      await loadBackendState()
+      return `Incident ${scan.scan_id} deleted from database.`
+    } catch (err) {
+      return `Failed to delete ${scan.scan_id}: ${err.message}`
+    } finally {
+      setBusyAction('')
+    }
+  }
+
   return (
     <SocShell
       activeNav={activeNav}
-      setActiveNav={setActiveNav}
+      setActiveNav={handleNavChange}
       darkMode={darkMode}
       setDarkMode={setDarkMode}
       apiHealth={apiHealth}
+      globalSearch={globalSearch}
+      setGlobalSearch={setGlobalSearch}
+      onSearchSubmit={handleGlobalSearchSubmit}
     >
-      <div className="space-y-6">
-        <section
-          aria-label="Security Summary"
-          className="grid grid-cols-1 gap-4 sm:grid-cols-3"
-        >
-          <div className={cardClass}>
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Total Persisted Scans
-            </p>
-            <p className="mt-2 font-mono text-2xl font-bold">
-              {historyData.total_scans}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Stored in FastAPI dev database
-            </p>
+      {errorMessage && (
+        <div className="mb-4 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300">
+          {errorMessage}
+        </div>
+      )}
+
+      {activeNav === 'home' && (
+        <HomeTelemetryView
+          items={historyData.items || []}
+          onNavigate={handleNavChange}
+        />
+      )}
+
+      {activeNav === 'incidents' && !selectedIncident && (
+        <IncidentsListView
+          historyData={historyData}
+          globalSearch={globalSearch}
+          onSelectIncident={(inc) => setSelectedIncident(inc)}
+          onOpenSubmission={() => setActiveNav('submissions')}
+        />
+      )}
+
+      {activeNav === 'incidents' && selectedIncident && (
+        <IncidentDetailView
+          scan={selectedIncident}
+          onBack={() => setSelectedIncident(null)}
+          onEnrichScan={handleEnrichScan}
+          onDetonateScan={handleDetonateScan}
+          onDeleteScan={handleDeleteScan}
+          onSoarAction={handleSoarAction}
+          busyAction={busyAction}
+        />
+      )}
+
+      {(activeNav === 'submissions' || activeNav === 'hunting') && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h1 className="text-xl font-bold tracking-tight">
+              {activeNav === 'hunting'
+                ? 'Threat Hunting & Active Submission'
+                : 'Actions & Submissions'}
+            </h1>
+            <button
+              type="button"
+              onClick={() => setActiveNav('incidents')}
+              className="cursor-pointer rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0f1626] dark:text-slate-200"
+            >
+              View All Incidents ({historyData.total_scans})
+            </button>
           </div>
 
-          <div className={cardClass}>
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              High / Critical Alerts
-            </p>
-            <p className="mt-2 font-mono text-2xl font-bold text-rose-400">
-              {historyData.high_or_critical_count}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Elevated threat detections
-            </p>
-          </div>
-
-          <div className={cardClass}>
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-              Average Risk Score
-            </p>
-            <p className="mt-2 font-mono text-2xl font-bold text-cyan-400">
-              {historyData.average_risk_score} / 100
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Scale: Safe, Suspicious, High Risk, Critical
-            </p>
-          </div>
-        </section>
-
-        {activeNav === 'scanner' && (
-          <>
-            <section className={cardClass} aria-label="Scam Submission Workbench">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h1 className="text-lg font-semibold">
-                    Analyze Suspicious Content
-                  </h1>
-                  <p className="text-xs text-slate-400">
-                    Submit URLs, SMS/WhatsApp messages, emails, or screenshots
-                    for OCR and explainable risk scoring.
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-4 flex flex-wrap gap-2">
+          <section className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs dark:border-slate-800 dark:bg-[#0f1626]">
+            <div className="h-1 bg-gradient-to-r from-amber-500 to-blue-600" />
+            <div className="p-5">
+              <div className="flex flex-wrap gap-2">
                 {CHANNELS.map((tab) => (
                   <button
                     key={tab.id}
@@ -194,10 +268,8 @@ export default function App() {
                     }}
                     className={
                       channel === tab.id
-                        ? 'cursor-pointer rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950'
-                        : darkMode
-                          ? 'cursor-pointer rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700'
-                          : 'cursor-pointer rounded-lg border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-200'
+                        ? 'cursor-pointer rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white'
+                        : 'cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#131b2e] dark:text-slate-300'
                     }
                   >
                     {tab.label}
@@ -210,29 +282,29 @@ export default function App() {
                   <div>
                     <label
                       htmlFor="screenshot-input"
-                      className="block text-xs font-medium text-slate-300"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
                     >
-                      Upload Message or Payment Screenshot (PNG, JPG, WEBP — max 5 MB)
+                      Upload Screenshot (PNG, JPG, WEBP — max 5 MB)
                     </label>
                     <input
                       id="screenshot-input"
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => {
+                      onChange={(e) =>
                         setSelectedFile(e.target.files?.[0] || null)
-                      }}
-                      className="mt-2 block w-full text-xs text-slate-400 file:mr-4 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-800 file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-cyan-400 hover:file:bg-slate-700"
+                      }
+                      className="mt-2 block w-full text-xs text-slate-500 file:mr-4 file:cursor-pointer file:rounded-md file:border-0 file:bg-blue-600 file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500"
                     />
                   </div>
                 ) : (
                   <div>
                     <label
                       htmlFor="scam-input"
-                      className="block text-xs font-medium text-slate-300"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
                     >
                       {channel === 'url'
-                        ? 'Suspicious URL (passive inspection only)'
-                        : 'Suspicious Text / Email Content'}
+                        ? 'Suspicious URL (passive inspection + sandbox workflow)'
+                        : 'Suspicious Message / Email Body'}
                     </label>
                     <textarea
                       id="scam-input"
@@ -241,175 +313,69 @@ export default function App() {
                       onChange={(e) => setInputValue(e.target.value)}
                       placeholder={
                         channel === 'url'
-                          ? 'Paste suspicious link (e.g., http://example-kyc-alert.test/verify)'
-                          : 'Paste suspicious SMS, WhatsApp message, email body, or banking alert...'
+                          ? 'http://sbi-kyc-update.verify-now.test/login'
+                          : 'Paste suspicious SMS, WhatsApp lure, or email text...'
                       }
-                      className={
-                        darkMode
-                          ? 'mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none'
-                          : 'mt-2 w-full rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-cyan-500 focus:outline-none'
-                      }
+                      className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0b101d] dark:text-slate-100"
                     />
                   </div>
                 )}
 
-                {errorMessage && (
-                  <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                    {errorMessage}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-cyan-400">{statusNotice}</p>
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="cursor-pointer rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                    className="cursor-pointer rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                   >
-                    {isSubmitting ? 'Analyzing...' : 'Analyze via API'}
+                    {isSubmitting
+                      ? 'Running Analysis...'
+                      : 'Submit & Open Incident Workbench'}
                   </button>
                 </div>
               </form>
-            </section>
-
-            {selectedScan && (
-              <section className={cardClass} aria-label="Analysis Result Breakdown">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <span className="font-mono text-xs text-slate-400">
-                      {selectedScan.scan_id} • {selectedScan.channel.toUpperCase()} •{' '}
-                      {selectedScan.engine_stage}
-                    </span>
-                    <h2 className="mt-1 text-base font-semibold">
-                      {selectedScan.scam_category}
-                    </h2>
-                    <p className="mt-0.5 font-mono text-xs text-slate-400 break-all">
-                      {selectedScan.target_preview}
-                    </p>
-                    {selectedScan.extracted_text_preview && (
-                      <p className="mt-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 font-mono text-[11px] text-cyan-300">
-                        OCR Text: {selectedScan.extracted_text_preview}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <div className="text-right">
-                      <div className="text-xs text-slate-400">Risk Score</div>
-                      <div className="font-mono text-xl font-bold">
-                        {selectedScan.risk_score}/100
-                      </div>
-                    </div>
-                    <span
-                      className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ${
-                        RISK_STYLES[selectedScan.risk_level] || RISK_STYLES.Suspicious
-                      }`}
-                    >
-                      {selectedScan.risk_level}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
-                  <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      Indicators & Explanation
-                    </h3>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-300">
-                      {selectedScan.explanation}
-                    </p>
-                    <ul className="mt-3 list-disc space-y-1.5 pl-4 text-xs text-slate-300">
-                      {selectedScan.indicators.map((ind) => (
-                        <li key={ind}>{ind}</li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      Recommended Safety Actions
-                    </h3>
-                    <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-slate-300">
-                      {selectedScan.recommendations.map((rec) => (
-                        <li key={rec}>{rec}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </section>
-            )}
-          </>
-        )}
-
-        <section className={cardClass} aria-label="Recent Scan History">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-base font-semibold">Recent Scan History</h2>
-            <span className="text-xs text-slate-400">
-              {historyData.items.length === 0
-                ? 'No scans submitted yet'
-                : 'Click a row to inspect details'}
-            </span>
-          </div>
-
-          {historyData.items.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400">
-                    <th className="py-2.5 pr-4">Scan ID</th>
-                    <th className="py-2.5 pr-4">Channel</th>
-                    <th className="py-2.5 pr-4">Category</th>
-                    <th className="py-2.5 pr-4">Score</th>
-                    <th className="py-2.5">Risk Level</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {historyData.items.map((item) => (
-                    <tr
-                      key={item.scan_id}
-                      onClick={() => {
-                        setSelectedScan(item)
-                        setActiveNav('scanner')
-                      }}
-                      className="cursor-pointer hover:bg-slate-800/40"
-                    >
-                      <td className="py-2.5 pr-4 font-mono">{item.scan_id}</td>
-                      <td className="py-2.5 pr-4 uppercase">{item.channel}</td>
-                      <td className="py-2.5 pr-4">{item.scam_category}</td>
-                      <td className="py-2.5 pr-4 font-mono">
-                        {item.risk_score}/100
-                      </td>
-                      <td className="py-2.5">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
-                            RISK_STYLES[item.risk_level] || RISK_STYLES.Suspicious
-                          }`}
-                        >
-                          {item.risk_level}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
-          )}
-        </section>
-
-        {activeNav === 'telemetry' && (
-          <section className={cardClass} aria-label="SOC Telemetry Status">
-            <h2 className="text-base font-semibold">
-              AWS & Microsoft Sentinel Telemetry Roadmap
-            </h2>
-            <p className="mt-2 text-xs leading-relaxed text-slate-300">
-              Planned security observability pipeline: FastAPI structured audit logs
-              and AWS CloudTrail / CloudWatch / S3 / SQS event forwarding into
-              Microsoft Sentinel for KQL threat hunting and incident correlation
-              in later modules.
-            </p>
           </section>
-        )}
-      </div>
+        </div>
+      )}
+
+      {['intel', 'identities', 'reports', 'settings', 'sentinel', 'defender'].includes(
+        activeNav
+      ) && (
+        <div className="space-y-4">
+          <h1 className="text-xl font-bold capitalize tracking-tight">
+            {activeNav === 'intel'
+              ? 'Threat Intelligence (VirusTotal v3 & Defender TI)'
+              : activeNav === 'identities'
+                ? 'Identities & Zero-Trust Access (SC-300)'
+                : activeNav}
+          </h1>
+          <section className="overflow-hidden rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#0f1626]">
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              This XDR workspace module is active in the UI and ready to bind to
+              its live cloud connector:
+            </p>
+            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs text-slate-600 dark:text-slate-300">
+              <li>
+                <strong>Module 11:</strong> VirusTotal API v3 + DynamoDB IOC
+                caching (<code>Threat intelligence</code>)
+              </li>
+              <li>
+                <strong>Module 12:</strong> urlscan.io automated detonation +
+                Browserling live sessions
+              </li>
+              <li>
+                <strong>Module 13:</strong> Microsoft Entra ID OIDC, App Roles,
+                Conditional Access MFA &amp; PIM (<code>Identities</code>)
+              </li>
+              <li>
+                <strong>Modules 14–15:</strong> Microsoft Sentinel Logs Ingestion
+                API, KQL Analytics Rules &amp; Defender XDR Custom Indicators (
+                <code>Sentinel</code> &amp; <code>Defender</code>)
+              </li>
+            </ul>
+          </section>
+        </div>
+      )}
     </SocShell>
   )
 }

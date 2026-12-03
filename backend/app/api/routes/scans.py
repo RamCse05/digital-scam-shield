@@ -1,61 +1,34 @@
 from datetime import datetime, timezone
-from typing import Union
+from typing import Any, Dict, Optional, Union
 from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from app.core.config import Settings, get_settings
 from app.db.database import ScanRepository
 from app.db.dynamo_repository import DynamoDBScanRepository
 from app.detection.engine import analyze_scan_request, evaluate_content
-from app.schemas.scan import (
-    ScanAnalyzeRequest,
-    ScanHistoryResponse,
-    ScanResult,
-)
-from app.services.ocr_service import (
-    MAX_SCREENSHOT_BYTES,
-    OcrExtractionError,
-    ScreenshotValidationError,
-    extract_text_from_screenshot,
-)
+from app.schemas.scan import ScanAnalyzeRequest, ScanHistoryResponse, ScanResult
+from app.services.ocr_service import MAX_SCREENSHOT_BYTES, OcrExtractionError, ScreenshotValidationError, extract_text_from_screenshot
+from app.services.sandbox_service import SandboxError, detonate_url_in_sandbox
+from app.services.virustotal_service import VirusTotalError, enrich_indicator_with_vt
 
 router = APIRouter(prefix="/scans", tags=["Scans"])
 
 RepositoryType = Union[ScanRepository, DynamoDBScanRepository]
-
+_LOCAL_VT_CACHE: Dict[str, Dict[str, Any]] = {}
+_LOCAL_SANDBOX_CACHE: Dict[str, Dict[str, Any]] = {}
 
 def get_repository(settings: Settings = Depends(get_settings)) -> RepositoryType:
     if settings.storage_backend == "dynamodb":
-        return DynamoDBScanRepository(
-            table_name=settings.dynamodb_table_name,
-            region_name=settings.aws_region,
-        )
+        return DynamoDBScanRepository(table_name=settings.dynamodb_table_name, region_name=settings.aws_region)
     return ScanRepository(settings.database_path)
 
-
-@router.post(
-    "/analyze",
-    response_model=ScanResult,
-    status_code=status.HTTP_201_CREATED,
-    summary="Submit Content for Explainable Scam Detection",
-)
-def analyze_submission(
-    payload: ScanAnalyzeRequest,
-    repo: RepositoryType = Depends(get_repository),
-) -> ScanResult:
+@router.post("/analyze", response_model=ScanResult, status_code=status.HTTP_201_CREATED, summary="Submit Content for Explainable Scam Detection")
+def analyze_submission(payload: ScanAnalyzeRequest, repo: RepositoryType = Depends(get_repository)) -> ScanResult:
     result = analyze_scan_request(payload)
     return repo.save_scan(result)
 
-
-@router.post(
-    "/analyze-screenshot",
-    response_model=ScanResult,
-    status_code=status.HTTP_201_CREATED,
-    summary="Upload Screenshot for OCR Extraction and Scam Detection",
-)
-async def analyze_screenshot(
-    file: UploadFile = File(...),
-    repo: RepositoryType = Depends(get_repository),
-) -> ScanResult:
+@router.post("/analyze-screenshot", response_model=ScanResult, status_code=status.HTTP_201_CREATED, summary="Upload Screenshot for OCR Extraction and Scam Detection")
+async def analyze_screenshot(file: UploadFile = File(...), repo: RepositoryType = Depends(get_repository)) -> ScanResult:
     chunks = []
     total_read = 0
     while True:
@@ -64,35 +37,21 @@ async def analyze_screenshot(
             break
         total_read += len(chunk)
         if total_read > MAX_SCREENSHOT_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"Screenshot exceeds maximum allowed size of {MAX_SCREENSHOT_BYTES // (1024 * 1024)} MB.",
-            )
+            raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=f"Screenshot exceeds maximum allowed size of {MAX_SCREENSHOT_BYTES // (1024 * 1024)} MB.")
         chunks.append(chunk)
-
     raw_bytes = b"".join(chunks)
-
     try:
         extracted_text, ocr_preview = extract_text_from_screenshot(raw_bytes, file.filename)
     except ScreenshotValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except OcrExtractionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
-
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     report = evaluate_content("screenshot", extracted_text)
     safe_name = (file.filename or "screenshot.png").strip()
-    target_label = f"{safe_name} — {ocr_preview[:65]}"
-
     result = ScanResult(
         scan_id=f"SCN-{uuid4().hex[:8].upper()}",
         channel="screenshot",
-        target_preview=target_label,
+        target_preview=f"{safe_name} — {ocr_preview[:65]}",
         risk_score=report.risk_score,
         risk_level=report.risk_level,
         scam_category=report.scam_category,
@@ -105,24 +64,56 @@ async def analyze_screenshot(
     )
     return repo.save_scan(result)
 
+@router.post("/{scan_id}/enrich", response_model=ScanResult, summary="Enrich Scan Indicator with VirusTotal API v3 (Cached)")
+def enrich_scan_virustotal(scan_id: str, repo: RepositoryType = Depends(get_repository), settings: Settings = Depends(get_settings)) -> ScanResult:
+    target_scan = next((s for s in repo.list_scans(limit=100) if s.scan_id == scan_id), None)
+    if not target_scan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Scan '{scan_id}' not found.")
+    use_dynamo = isinstance(repo, DynamoDBScanRepository)
+    cache_get = repo.get_vt_cache if use_dynamo else _LOCAL_VT_CACHE.get
+    cache_set = repo.set_vt_cache if use_dynamo else lambda k, v, ttl_seconds=86400: _LOCAL_VT_CACHE.__setitem__(k, v)
+    try:
+        vt_result = enrich_indicator_with_vt(target_preview=target_scan.target_preview, api_key=settings.virustotal_api_key, cache_get_fn=cache_get, cache_set_fn=cache_set, ttl_seconds=settings.virustotal_cache_ttl_seconds)
+    except VirusTotalError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    updated_intel = {**(target_scan.threat_intel or {}), "virustotal": vt_result}
+    target_scan.threat_intel = updated_intel
+    if use_dynamo:
+        persisted = repo.update_scan_threat_intel(scan_id, updated_intel)
+        if persisted:
+            return persisted
+    return target_scan
 
-@router.get(
-    "",
-    response_model=ScanHistoryResponse,
-    summary="Retrieve Recent Scan History and KPI Summary",
-)
-def list_scan_history(
-    limit: int = Query(default=25, ge=1, le=100),
-    repo: RepositoryType = Depends(get_repository),
-) -> ScanHistoryResponse:
+@router.post("/{scan_id}/detonate", response_model=ScanResult, summary="Detonate Scan URL in urlscan.io Sandbox (Cached)")
+def detonate_scan_sandbox(scan_id: str, repo: RepositoryType = Depends(get_repository), settings: Settings = Depends(get_settings)) -> ScanResult:
+    target_scan = next((s for s in repo.list_scans(limit=100) if s.scan_id == scan_id), None)
+    if not target_scan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Scan '{scan_id}' not found.")
+    use_dynamo = isinstance(repo, DynamoDBScanRepository)
+    cache_get = repo.get_sandbox_cache if use_dynamo else _LOCAL_SANDBOX_CACHE.get
+    cache_set = repo.set_sandbox_cache if use_dynamo else lambda k, v, ttl_seconds=86400: _LOCAL_SANDBOX_CACHE.__setitem__(k, v)
+    try:
+        sandbox_result = detonate_url_in_sandbox(target_preview=target_scan.target_preview, api_key=settings.urlscan_api_key, cache_get_fn=cache_get, cache_set_fn=cache_set, ttl_seconds=settings.sandbox_cache_ttl_seconds)
+    except SandboxError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    updated_intel = {**(target_scan.threat_intel or {}), "sandbox": sandbox_result}
+    target_scan.threat_intel = updated_intel
+    if use_dynamo:
+        persisted = repo.update_scan_threat_intel(scan_id, updated_intel)
+        if persisted:
+            return persisted
+    return target_scan
+
+@router.get("", response_model=ScanHistoryResponse, summary="Retrieve Recent Scan History and KPI Summary")
+def list_scan_history(limit: int = Query(default=25, ge=1, le=100), repo: RepositoryType = Depends(get_repository)) -> ScanHistoryResponse:
     items = repo.list_scans(limit=limit)
     total = len(items)
     elevated = sum(1 for item in items if item.risk_level in ("High Risk", "Critical"))
     avg_score = round(sum(item.risk_score for item in items) / total) if total else 0
+    return ScanHistoryResponse(total_scans=total, high_or_critical_count=elevated, average_risk_score=avg_score, items=items)
 
-    return ScanHistoryResponse(
-        total_scans=total,
-        high_or_critical_count=elevated,
-        average_risk_score=avg_score,
-        items=items,
-    )
+@router.delete("/{scan_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a Scan Incident Record")
+def delete_scan_record(scan_id: str, repo: RepositoryType = Depends(get_repository)) -> None:
+    deleted = repo.delete_scan(scan_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Scan '{scan_id}' not found.")

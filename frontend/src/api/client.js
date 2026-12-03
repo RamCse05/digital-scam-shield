@@ -17,7 +17,7 @@ export async function fetchApiHealth() {
   return handleResponse(res)
 }
 
-export async function fetchScanHistory(limit = 25) {
+export async function fetchScanHistory(limit = 50) {
   const res = await fetch(`${API_BASE}/scans?limit=${limit}`)
   return handleResponse(res)
 }
@@ -39,4 +39,38 @@ export async function submitScreenshotScan(file) {
     body: formData,
   })
   return handleResponse(res)
+}
+
+// Phase 2–4 readiness helpers (gracefully report pending backend modules until wired)
+export async function requestThreatIntelEnrichment(scanId) {
+  const res = await fetch(`${API_BASE}/scans/${scanId}/enrich`, {
+    method: 'POST',
+  })
+  return handleResponse(res)
+}
+
+export async function requestSandboxDetonation(scanId) {
+  const res = await fetch(`${API_BASE}/scans/${scanId}/detonate`, {
+    method: 'POST',
+  })
+  return handleResponse(res)
+}
+
+export async function triggerSoarAction(scanId, actionType, payload = {}) {
+  const res = await fetch(`${API_BASE}/scans/${scanId}/soar/${actionType}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return handleResponse(res)
+}
+
+export async function deleteScanRecord(scanId) {
+  const res = await fetch(`${API_BASE}/scans/${scanId}`, {
+    method: 'DELETE',
+  })
+  if (!res.ok) {
+    return handleResponse(res)
+  }
+  return true
 }

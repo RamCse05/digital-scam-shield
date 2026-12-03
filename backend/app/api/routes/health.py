@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from app.core.config import Settings, get_settings
 from app.schemas.health import HealthResponse
 
@@ -20,3 +20,10 @@ def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
         environment=settings.environment,
         timestamp_utc=datetime.now(timezone.utc),
     )
+
+
+@router.get("/client-ip", summary="Client Public IP")
+def get_client_ip(request: Request) -> dict:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",", 1)[0].strip()
+    ip = xff or (request.client.host if request.client else "unknown")
+    return {"ip": ip}
