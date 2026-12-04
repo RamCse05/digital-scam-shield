@@ -10,6 +10,7 @@ from app.detection.engine import analyze_scan_request, evaluate_content
 from app.schemas.scan import ScanAnalyzeRequest, ScanHistoryResponse, ScanResult
 from app.services.ocr_service import MAX_SCREENSHOT_BYTES, OcrExtractionError, ScreenshotValidationError, extract_text_from_screenshot
 from app.services.sandbox_service import SandboxError, detonate_url_in_sandbox
+from app.services.sentinel_service import sentinel_service
 from app.services.virustotal_service import VirusTotalError, enrich_indicator_with_vt
 
 router = APIRouter(prefix="/scans", tags=["Scans"])
@@ -26,7 +27,10 @@ def get_repository(settings: Settings = Depends(get_settings)) -> RepositoryType
 @router.post("/analyze", response_model=ScanResult, status_code=status.HTTP_201_CREATED, summary="Submit Content for Explainable Scam Detection")
 def analyze_submission(payload: ScanAnalyzeRequest, repo: RepositoryType = Depends(get_repository)) -> ScanResult:
     result = analyze_scan_request(payload)
-    return repo.save_scan(result)
+    saved = repo.save_scan(result)
+    if getattr(saved, "risk_score", 0) >= sentinel_service.auto_ingest_min_risk:
+        _forward_scan_to_sentinel(saved, source_action="auto_high_risk", triggered_by="detection_engine")
+    return saved
 
 @router.post("/analyze-screenshot", response_model=ScanResult, status_code=status.HTTP_201_CREATED, summary="Upload Screenshot for OCR Extraction and Scam Detection")
 async def analyze_screenshot(file: UploadFile = File(...), repo: RepositoryType = Depends(get_repository)) -> ScanResult:
@@ -122,3 +126,22 @@ def delete_scan_record(
     deleted = repo.delete_scan(scan_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Scan '{scan_id}' not found.")
+
+
+def _forward_scan_to_sentinel(scan_obj: Any, source_action: str, triggered_by: str) -> Dict[str, Any]:
+    scan_dict = scan_obj.model_dump() if hasattr(scan_obj, "model_dump") else dict(scan_obj)
+    try:
+        return sentinel_service.ingest_scan(scan_dict, source_action=source_action, triggered_by=triggered_by)
+    except Exception as exc:
+        return {"sent": False, "status": "error", "detail": str(exc)}
+
+
+@router.post("/{scan_id}/sentinel", summary="Forward Scan Telemetry to Microsoft Sentinel (DigitalScamShield_CL)")
+def forward_scan_to_sentinel(scan_id: str, repo: RepositoryType = Depends(get_repository)) -> Dict[str, Any]:
+    target_scan = next((s for s in repo.list_scans(limit=100) if s.scan_id == scan_id), None)
+    if not target_scan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Scan '{scan_id}' not found.")
+    result = _forward_scan_to_sentinel(target_scan, source_action="manual_forward", triggered_by="soc_workbench")
+    if not result.get("sent") and result.get("status") != "not_configured":
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=result.get("detail", "Sentinel ingestion failed"))
+    return {"scan_id": scan_id, "sentinel": result}
