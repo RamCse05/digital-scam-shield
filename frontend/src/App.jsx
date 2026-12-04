@@ -2,6 +2,7 @@ import { isCurrentUserAdmin, loginAdminWithEntra } from './auth/msalConfig'
 import React, { useCallback, useEffect, useState } from 'react'
 import SocShell from './components/SocShell'
 import HomeTelemetryView from './components/xdr/HomeTelemetryView'
+import SentinelConnectorView from './components/xdr/SentinelConnectorView'
 import {
   IncidentDetailView,
   IncidentsListView,
@@ -10,6 +11,7 @@ import {
   deleteScanRecord,
   fetchApiHealth,
   fetchScanHistory,
+  forwardScanToSentinel,
   requestSandboxDetonation,
   requestThreatIntelEnrichment,
   submitScanAnalysis,
@@ -377,7 +379,15 @@ export default function App() {
         </div>
       )}
 
-      {['intel', 'identities', 'reports', 'settings', 'sentinel', 'defender'].includes(
+      {activeNav === 'sentinel' && (
+        <SentinelConnectorView
+          scans={historyData?.items || []}
+          onRefreshScans={loadBackendState}
+          onForwardToSentinel={forwardScanToSentinel}
+        />
+      )}
+
+            {['intel', 'identities', 'reports', 'settings', 'defender'].includes(
         activeNav
       ) && (
         <div className="space-y-4">
