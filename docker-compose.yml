@@ -1,4 +1,20 @@
 services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: dss-caddy
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+    networks:
+      - dss_net
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
@@ -12,7 +28,9 @@ services:
       - AWS_REGION=ap-southeast-1
       - DYNAMODB_TABLE_NAME=digital-scam-shield-scans
       - DATABASE_PATH=/app/data/scans.db
-      - ALLOWED_ORIGINS=http://52.74.191.62,http://127.0.0.1,http://localhost
+      - ALLOWED_ORIGINS=https://52.74.191.62.sslip.io,http://52.74.191.62,http://127.0.0.1,http://localhost
+      - ENTRA_TENANT_ID=47911123-9eb1-426d-bbca-139905f0b502
+      - ENTRA_CLIENT_ID=cdab66e1-f970-4e6f-a391-9588768a626e
       - VIRUSTOTAL_API_KEY=${VIRUSTOTAL_API_KEY}
       - VIRUSTOTAL_CACHE_TTL_SECONDS=${VIRUSTOTAL_CACHE_TTL_SECONDS:-86400}
       - URLSCAN_API_KEY=${URLSCAN_API_KEY}
@@ -39,8 +57,6 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: dss-frontend
-    ports:
-      - "0.0.0.0:80:80"
     depends_on:
       backend:
         condition: service_healthy
@@ -59,3 +75,5 @@ networks:
 
 volumes:
   dss_data:
+  caddy_data:
+  caddy_config:

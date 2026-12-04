@@ -8,3 +8,4 @@ pytesseract==0.3.13
 boto3==1.35.76
 pytest==8.3.4
 httpx==0.28.1
+PyJWT[crypto]==2.9.0

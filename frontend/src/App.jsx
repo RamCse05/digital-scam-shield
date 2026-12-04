@@ -1,3 +1,4 @@
+import { isCurrentUserAdmin, loginAdminWithEntra } from './auth/msalConfig'
 import React, { useCallback, useEffect, useState } from 'react'
 import SocShell from './components/SocShell'
 import HomeTelemetryView from './components/xdr/HomeTelemetryView'
@@ -42,6 +43,37 @@ export default function App() {
   const [selectedIncident, setSelectedIncident] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [busyAction, setBusyAction] = useState('')
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [adminStatus, setAdminStatus] = useState('')
+
+  useEffect(() => {
+    const isAdminRoute = window.location.pathname.replace(/\/+$/, '') === '/admin'
+    if (!isAdminRoute) return
+
+    let active = true
+    ;(async () => {
+      try {
+        const tokenRes = await loginAdminWithEntra()
+        if (!tokenRes || !active) return
+        const allowed = await isCurrentUserAdmin()
+        if (!active) return
+        setIsAdmin(allowed)
+        setAdminStatus(
+          allowed
+            ? 'Admin session verified (SOC.Admin): Incident deletion enabled.'
+            : 'Signed in without SOC.Admin role: Incident deletion remains hidden.'
+        )
+      } catch (err) {
+        if (!active) return
+        setIsAdmin(false)
+        setAdminStatus(`Admin sign-in failed: ${err.message}`)
+      }
+    })()
+
+    return () => {
+      active = false
+    }
+  }, [])
   const [errorMessage, setErrorMessage] = useState('')
 
   useEffect(() => {
@@ -201,6 +233,12 @@ export default function App() {
       setGlobalSearch={setGlobalSearch}
       onSearchSubmit={handleGlobalSearchSubmit}
     >
+      {adminStatus && (
+        <div className="mb-4 rounded-lg border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-medium text-indigo-900 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-200">
+          {adminStatus}
+        </div>
+      )}
+
       {errorMessage && (
         <div className="mb-4 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300">
           {errorMessage}
@@ -230,6 +268,7 @@ export default function App() {
           onEnrichScan={handleEnrichScan}
           onDetonateScan={handleDetonateScan}
           onDeleteScan={handleDeleteScan}
+          canDelete={isAdmin}
           onSoarAction={handleSoarAction}
           busyAction={busyAction}
         />

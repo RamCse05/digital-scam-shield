@@ -3,6 +3,7 @@ from typing import Any, Dict, Optional, Union
 from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from app.core.config import Settings, get_settings
+from app.core.auth import require_admin_role
 from app.db.database import ScanRepository
 from app.db.dynamo_repository import DynamoDBScanRepository
 from app.detection.engine import analyze_scan_request, evaluate_content
@@ -113,7 +114,11 @@ def list_scan_history(limit: int = Query(default=25, ge=1, le=100), repo: Reposi
     return ScanHistoryResponse(total_scans=total, high_or_critical_count=elevated, average_risk_score=avg_score, items=items)
 
 @router.delete("/{scan_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a Scan Incident Record")
-def delete_scan_record(scan_id: str, repo: RepositoryType = Depends(get_repository)) -> None:
+def delete_scan_record(
+    scan_id: str,
+    repo: RepositoryType = Depends(get_repository),
+    _admin: dict = Depends(require_admin_role),
+) -> None:
     deleted = repo.delete_scan(scan_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Scan '{scan_id}' not found.")

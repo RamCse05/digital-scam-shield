@@ -1,4 +1,14 @@
+import { getAuthToken } from '../auth/msalConfig'
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+
+async function authHeaders(extra = {}) {
+  const token = await getAuthToken()
+  return {
+    ...extra,
+    Authorization: `Bearer ${token}`,
+  }
+}
 
 async function handleResponse(response) {
   const data = await response.json().catch(() => null)
@@ -25,7 +35,7 @@ export async function fetchScanHistory(limit = 50) {
 export async function submitScanAnalysis({ channel, content }) {
   const res = await fetch(`${API_BASE}/scans/analyze`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ channel, content }),
   })
   return handleResponse(res)
@@ -36,15 +46,16 @@ export async function submitScreenshotScan(file) {
   formData.append('file', file)
   const res = await fetch(`${API_BASE}/scans/analyze-screenshot`, {
     method: 'POST',
+    headers: await authHeaders(),
     body: formData,
   })
   return handleResponse(res)
 }
 
-// Phase 2–4 readiness helpers (gracefully report pending backend modules until wired)
 export async function requestThreatIntelEnrichment(scanId) {
   const res = await fetch(`${API_BASE}/scans/${scanId}/enrich`, {
     method: 'POST',
+    headers: await authHeaders(),
   })
   return handleResponse(res)
 }
@@ -52,6 +63,7 @@ export async function requestThreatIntelEnrichment(scanId) {
 export async function requestSandboxDetonation(scanId) {
   const res = await fetch(`${API_BASE}/scans/${scanId}/detonate`, {
     method: 'POST',
+    headers: await authHeaders(),
   })
   return handleResponse(res)
 }
@@ -59,7 +71,7 @@ export async function requestSandboxDetonation(scanId) {
 export async function triggerSoarAction(scanId, actionType, payload = {}) {
   const res = await fetch(`${API_BASE}/scans/${scanId}/soar/${actionType}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   })
   return handleResponse(res)
@@ -68,6 +80,7 @@ export async function triggerSoarAction(scanId, actionType, payload = {}) {
 export async function deleteScanRecord(scanId) {
   const res = await fetch(`${API_BASE}/scans/${scanId}`, {
     method: 'DELETE',
+    headers: await authHeaders(),
   })
   if (!res.ok) {
     return handleResponse(res)

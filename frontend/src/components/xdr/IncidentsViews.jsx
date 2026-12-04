@@ -309,6 +309,7 @@ export function IncidentDetailView({
   onEnrichScan,
   onDetonateScan,
   onDeleteScan,
+  canDelete = false,
   onSoarAction,
   busyAction,
 }) {
@@ -403,19 +404,21 @@ export function IncidentDetailView({
           >
             Forward to Microsoft Sentinel
           </button>
-          <button
-            type="button"
-            disabled={busyAction === 'delete'}
-            onClick={async () => {
-              if (onDeleteScan) {
-                const msg = await onDeleteScan(scan)
-                if (msg) setActionBanner(msg)
-              }
-            }}
-            className="cursor-pointer rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-900/60"
-          >
-            {busyAction === 'delete' ? 'Deleting...' : 'Delete Incident'}
-          </button>
+          {canDelete && (
+            <button
+              type="button"
+              disabled={busyAction === 'delete'}
+              onClick={async () => {
+                if (onDeleteScan) {
+                  const msg = await onDeleteScan(scan)
+                  if (msg) setActionBanner(msg)
+                }
+              }}
+              className="cursor-pointer rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-900/60"
+            >
+              {busyAction === 'delete' ? 'Deleting...' : 'Delete Incident'}
+            </button>
+          )}
         </div>
       </div>
 
