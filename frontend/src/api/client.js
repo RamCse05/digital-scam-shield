@@ -91,7 +91,7 @@ export async function deleteScanRecord(scanId) {
 export async function forwardScanToSentinel(scanId) {
   const res = await fetch(`${API_BASE}/scans/${encodeURIComponent(scanId)}/sentinel`, {
     method: 'POST',
-    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    headers: { 'Content-Type': 'application/json' },
   })
   return handleResponse(res)
 }
