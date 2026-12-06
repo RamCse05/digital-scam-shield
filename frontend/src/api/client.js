@@ -105,3 +105,18 @@ export async function lookupIpReputation(ip) {
   })
   return handleResponse(res)
 }
+
+
+export async function fetchDefenderStatus() {
+  const res = await fetch(`${API_BASE}/defender/status`)
+  return handleResponse(res)
+}
+
+export async function syncScanToDefender(scanId, action = 'alert') {
+  const res = await fetch(`${API_BASE}/defender/indicators/sync/${encodeURIComponent(scanId)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  })
+  return handleResponse(res)
+}

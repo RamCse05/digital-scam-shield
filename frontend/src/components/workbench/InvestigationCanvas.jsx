@@ -34,7 +34,7 @@ export default function InvestigationCanvas({
   }
 
   const vtData = scan.threat_intel?.virustotal || null
-  const sandboxData = scan.sandbox || null
+  const sandboxData = scan.threat_intel?.sandbox || scan.sandbox || null
 
   return (
     <section className={panelClass} aria-label="Investigation Inspector">

@@ -7,6 +7,7 @@ import {
   IncidentDetailView,
   IncidentsListView,
 } from './components/xdr/IncidentsViews'
+import DefenderView from './components/xdr/DefenderView'
 import {
   deleteScanRecord,
   fetchApiHealth,
@@ -32,7 +33,30 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(() => {
     return localStorage.getItem('dss-theme') === 'dark'
   })
-  const [activeNav, setActiveNav] = useState('home')
+  const [navStack, setNavStack] = useState(['home'])
+  const [navIdx, setNavIdx] = useState(0)
+  const activeNav = navStack[navIdx] || 'home'
+
+  const setActiveNav = useCallback((nextNav) => {
+    if (!nextNav) return
+    const currentNav = navStack[navIdx] || 'home'
+    if (nextNav === currentNav) return
+    const sliced = navStack.slice(0, navIdx + 1)
+    const nextStack = [...sliced, nextNav]
+    setNavStack(nextStack)
+    setNavIdx(nextStack.length - 1)
+  }, [navStack, navIdx])
+
+  const canGoBack = navIdx > 0
+  const canGoForward = navIdx < navStack.length - 1
+
+  const handleGoBack = useCallback(() => {
+    if (navIdx > 0) setNavIdx(navIdx - 1)
+  }, [navIdx])
+
+  const handleGoForward = useCallback(() => {
+    if (navIdx < navStack.length - 1) setNavIdx(navIdx + 1)
+  }, [navIdx, navStack.length])
   const [globalSearch, setGlobalSearch] = useState('')
   const [channel, setChannel] = useState('url')
   const [inputValue, setInputValue] = useState('')
@@ -273,6 +297,24 @@ export default function App() {
         </div>
       )}
 
+      <div className="mb-3 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleGoBack}
+          disabled={!canGoBack}
+          className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          &larr; Back
+        </button>
+        <button
+          type="button"
+          onClick={handleGoForward}
+          disabled={!canGoForward}
+          className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          Forward &rarr;
+        </button>
+      </div>
       {activeNav === 'home' && (
         <HomeTelemetryView
           items={historyData.items || []}
@@ -302,7 +344,7 @@ export default function App() {
         />
       )}
 
-      {(activeNav === 'submissions' || activeNav === 'hunting') && (
+      {(activeNav === 'hunting') && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h1 className="text-xl font-bold tracking-tight">
@@ -521,6 +563,186 @@ export default function App() {
         </div>
       )}
 
+      {activeNav === 'submissions' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Actions &amp; Submissions</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Inspect submitted scans, open any incident in the SOC workbench, or open Defender Alert TI.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveNav('hunting')}
+              className="cursor-pointer rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+            >
+              + New Scan in Hunting
+            </button>
+          </div>
+          <div className="mt-4 overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-xs dark:divide-slate-800">
+              <thead>
+                <tr className="font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pr-4">Scan ID</th>
+                  <th className="px-3 py-2.5">Channel</th>
+                  <th className="px-3 py-2.5">Target</th>
+                  <th className="px-3 py-2.5">Risk</th>
+                  <th className="py-2.5 pl-3 text-right">SOC Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                {(historyData?.items || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400">
+                      No scan submissions recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  (historyData?.items || []).slice(0, 15).map((s) => (
+                    <tr key={s.scan_id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="py-2.5 pr-4 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        {s.scan_id}
+                      </td>
+                      <td className="px-3 py-2.5 uppercase text-slate-600 dark:text-slate-300">{s.channel}</td>
+                      <td className="max-w-md truncate px-3 py-2.5 font-mono text-slate-700 dark:text-slate-300">
+                        {s.target_preview}
+                      </td>
+                      <td className="px-3 py-2.5 font-medium text-slate-800 dark:text-slate-200">
+                        {s.risk_score} ({s.risk_level})
+                      </td>
+                      <td className="py-2.5 pl-3 text-right space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => { setSelectedIncident(s); setActiveNav('incidents'); }}
+                          className="cursor-pointer rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          Investigate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveNav('defender')}
+                          className="cursor-pointer rounded bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-600"
+                        >
+                          Alert TI
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {activeNav === 'defender' && (
+        <DefenderView
+          scans={historyData?.items || []}
+          onFetchStatus={fetchDefenderStatus}
+          onSyncIndicator={syncScanToDefender}
+          onRefreshScans={loadBackendState}
+        />
+      )}
+
+      {activeNav === 'intel' && (
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Threat Intelligence &amp; IOC Enrichment</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                High-risk indicators extracted from recent scans paired with VirusTotal v3 and Defender Alert TI.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveNav('defender')}
+              className="cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              Open Defender TI View
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold uppercase text-slate-500">Tracked Scans</div>
+              <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">{(historyData?.items || []).length}</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold uppercase text-slate-500">High / Critical IOCs (&ge;70)</div>
+              <div className="mt-1 text-2xl font-bold text-rose-600 dark:text-rose-400">
+                {(historyData?.items || []).filter((s) => Number(s.risk_score) >= 70).length}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold uppercase text-slate-500">Enrichment Stack</div>
+              <div className="mt-1 text-sm font-semibold text-emerald-600 dark:text-emerald-400">VirusTotal v3 + urlscan.io + Sentinel</div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeNav === 'identities' && (
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Identities &amp; Zero-Trust Access (Entra ID)</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Microsoft Entra ID authentication and role-based access state protecting administrative and SOC operations.
+          </p>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold uppercase text-slate-500">Entra Tenant ID</div>
+              <div className="mt-1 font-mono text-xs text-slate-900 dark:text-slate-100">47911123-9eb1-426d-bbca-139905f0b502</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold uppercase text-slate-500">Current Operator Privileges</div>
+              <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {isCurrentUserAdmin() ? "SOC Admin (Entra ID Authenticated)" : "Standard Analyst Session"}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeNav === 'reports' && (
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Security &amp; Detection Reports</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Live breakdown of scan telemetry stored in DynamoDB and correlated with Sentinel.
+          </p>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            {['url', 'ip', 'message', 'screenshot'].map((ch) => (
+              <div key={ch} className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+                <div className="text-xs font-semibold uppercase text-slate-500">{ch} Scans</div>
+                <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">
+                  {(historyData?.items || []).filter((s) => String(s.channel || '').toLowerCase() === ch).length}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {activeNav === 'settings' && (
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Platform &amp; Connector Settings</h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold uppercase text-slate-500">Storage Backend</div>
+              <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
+                {apiHealth?.storage_backend || "dynamodb"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold uppercase text-slate-500">Sentinel Workspace</div>
+              <div className="mt-1 font-mono text-xs text-slate-900 dark:text-white">stevesentinelws (eastus)</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold uppercase text-slate-500">Auto-Forward Threshold</div>
+              <div className="mt-1 text-sm font-semibold text-amber-600 dark:text-amber-400">RiskScore &ge; 70</div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {activeNav === 'sentinel' && (
         <SentinelConnectorView
           scans={historyData?.items || []}
@@ -529,44 +751,6 @@ export default function App() {
         />
       )}
 
-            {['intel', 'identities', 'reports', 'settings', 'defender'].includes(
-        activeNav
-      ) && (
-        <div className="space-y-4">
-          <h1 className="text-xl font-bold capitalize tracking-tight">
-            {activeNav === 'intel'
-              ? 'Threat Intelligence (VirusTotal v3 & Defender TI)'
-              : activeNav === 'identities'
-                ? 'Identities & Zero-Trust Access (SC-300)'
-                : activeNav}
-          </h1>
-          <section className="overflow-hidden rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#0f1626]">
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              This XDR workspace module is active in the UI and ready to bind to
-              its live cloud connector:
-            </p>
-            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs text-slate-600 dark:text-slate-300">
-              <li>
-                <strong>Module 11:</strong> VirusTotal API v3 + DynamoDB IOC
-                caching (<code>Threat intelligence</code>)
-              </li>
-              <li>
-                <strong>Module 12:</strong> urlscan.io automated detonation +
-                Browserling live sessions
-              </li>
-              <li>
-                <strong>Module 13:</strong> Microsoft Entra ID OIDC, App Roles,
-                Conditional Access MFA &amp; PIM (<code>Identities</code>)
-              </li>
-              <li>
-                <strong>Modules 14–15:</strong> Microsoft Sentinel Logs Ingestion
-                API, KQL Analytics Rules &amp; Defender XDR Custom Indicators (
-                <code>Sentinel</code> &amp; <code>Defender</code>)
-              </li>
-            </ul>
-          </section>
-        </div>
-      )}
     </SocShell>
   )
 }

@@ -6,7 +6,7 @@ from typing import Tuple
 from PIL import Image, ImageOps, UnidentifiedImageError
 import pytesseract
 
-MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024  # 5 MB
 MAX_IMAGE_DIMENSION = 4096
 MAX_IMAGE_PIXELS = 12_000_000
 OCR_TIMEOUT_SECONDS = 15

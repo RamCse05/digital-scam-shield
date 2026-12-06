@@ -27,6 +27,8 @@ services:
       - STORAGE_BACKEND=dynamodb
       - AWS_REGION=ap-southeast-1
       - DYNAMODB_TABLE_NAME=digital-scam-shield-scans
+      - S3_SCREENSHOT_BUCKET=digital-scam-shield-screenshots-ap-south-1
+      - S3_SCREENSHOT_REGION=ap-south-1
       - DATABASE_PATH=/app/data/scans.db
       - ALLOWED_ORIGINS=https://52.74.191.62.sslip.io,http://52.74.191.62,http://127.0.0.1,http://localhost
       - ENTRA_TENANT_ID=47911123-9eb1-426d-bbca-139905f0b502

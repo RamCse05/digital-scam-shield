@@ -264,27 +264,27 @@ export default function HomeTelemetryView({ items = [], onNavigate }) {
                 {[
                   {
                     service: 'Microsoft Sentinel',
-                    status: 'Staged (Mod 14)',
-                    ready: false,
-                    detail: 'DCR ready',
+                    status: 'Active (Mod 14)',
+                    ready: true,
+                    detail: 'Custom-DigitalScamShield_CL',
                   },
                   {
                     service: 'Defender for Endpoint',
                     status: 'Staged (Mod 15)',
                     ready: false,
-                    detail: 'E5 active',
+                    detail: 'SOAR block ready',
                   },
                   {
                     service: 'VirusTotal API v3',
-                    status: 'Next (Mod 11)',
-                    ready: false,
-                    detail: '4 req/min',
+                    status: 'Active (Mod 11)',
+                    ready: true,
+                    detail: 'DynamoDB cached',
                   },
                   {
                     service: 'Browser sandbox',
-                    status: 'Browserling live',
+                    status: 'Active (Mod 12)',
                     ready: true,
-                    detail: 'urlscan Mod 12',
+                    detail: 'urlscan + Browserling',
                   },
                 ].map((row) => (
                   <tr key={row.service}>
