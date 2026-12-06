@@ -19,6 +19,8 @@ import {
   submitScanAnalysis,
   submitScreenshotScan,
   triggerSoarAction,
+  fetchDefenderStatus,
+  syncScanToDefender,
 } from './api/client'
 
 const CHANNELS = [
@@ -28,6 +30,27 @@ const CHANNELS = [
   { id: 'email', label: 'Email' },
   { id: 'screenshot', label: 'Screenshot OCR' },
 ]
+
+class DefenderErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = { error: null }
+  }
+  static getDerivedStateFromError(error) {
+    return { error }
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="rounded-xl border border-rose-300 bg-rose-50 p-5 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
+          <div className="font-bold">Defender View Render Error</div>
+          <pre className="mt-2 whitespace-pre-wrap font-mono text-xs">{String(this.state.error?.stack || this.state.error?.message || this.state.error)}</pre>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 export default function App() {
   const [darkMode, setDarkMode] = useState(() => {
@@ -637,12 +660,14 @@ export default function App() {
       )}
 
       {activeNav === 'defender' && (
-        <DefenderView
-          scans={historyData?.items || []}
-          onFetchStatus={fetchDefenderStatus}
-          onSyncIndicator={syncScanToDefender}
-          onRefreshScans={loadBackendState}
-        />
+        <DefenderErrorBoundary>
+          <DefenderView
+            scans={historyData?.items || []}
+            onFetchStatus={fetchDefenderStatus}
+            onSyncIndicator={syncScanToDefender}
+            onRefreshScans={loadBackendState}
+          />
+        </DefenderErrorBoundary>
       )}
 
       {activeNav === 'intel' && (
