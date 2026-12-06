@@ -35,7 +35,7 @@ export async function fetchScanHistory(limit = 50) {
 export async function submitScanAnalysis({ channel, content }) {
   const res = await fetch(`${API_BASE}/scans/analyze`, {
     method: 'POST',
-    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ channel, content }),
   })
   return handleResponse(res)
@@ -46,34 +46,34 @@ export async function submitScreenshotScan(file) {
   formData.append('file', file)
   const res = await fetch(`${API_BASE}/scans/analyze-screenshot`, {
     method: 'POST',
-    headers: await authHeaders(),
     body: formData,
   })
   return handleResponse(res)
 }
 
 export async function requestThreatIntelEnrichment(scanId) {
-  const res = await fetch(`${API_BASE}/scans/${scanId}/enrich`, {
+  const res = await fetch(`${API_BASE}/scans/${encodeURIComponent(scanId)}/enrich`, {
     method: 'POST',
-    headers: await authHeaders(),
   })
   return handleResponse(res)
 }
 
 export async function requestSandboxDetonation(scanId) {
-  const res = await fetch(`${API_BASE}/scans/${scanId}/detonate`, {
+  const res = await fetch(`${API_BASE}/scans/${encodeURIComponent(scanId)}/detonate`, {
     method: 'POST',
-    headers: await authHeaders(),
   })
   return handleResponse(res)
 }
 
 export async function triggerSoarAction(scanId, actionType, payload = {}) {
-  const res = await fetch(`${API_BASE}/scans/${scanId}/soar/${actionType}`, {
-    method: 'POST',
-    headers: await authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-  })
+  const res = await fetch(
+    `${API_BASE}/scans/${encodeURIComponent(scanId)}/soar/${encodeURIComponent(actionType)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  )
   return handleResponse(res)
 }
 
@@ -92,6 +92,16 @@ export async function forwardScanToSentinel(scanId) {
   const res = await fetch(`${API_BASE}/scans/${encodeURIComponent(scanId)}/sentinel`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+  })
+  return handleResponse(res)
+}
+
+
+export async function lookupIpReputation(ip) {
+  const res = await fetch(`${API_BASE}/scans/ip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ip }),
   })
   return handleResponse(res)
 }

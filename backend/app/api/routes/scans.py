@@ -1,5 +1,8 @@
+import os
+import boto3
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Union
+from pydantic import BaseModel
 from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from app.core.config import Settings, get_settings
@@ -12,6 +15,7 @@ from app.services.ocr_service import MAX_SCREENSHOT_BYTES, OcrExtractionError, S
 from app.services.sandbox_service import SandboxError, detonate_url_in_sandbox
 from app.services.sentinel_service import sentinel_service
 from app.services.virustotal_service import VirusTotalError, enrich_indicator_with_vt
+from app.services.ip_lookup import perform_ip_lookup
 
 router = APIRouter(prefix="/scans", tags=["Scans"])
 
@@ -67,6 +71,18 @@ async def analyze_screenshot(file: UploadFile = File(...), repo: RepositoryType 
         created_at_utc=datetime.now(timezone.utc),
         extracted_text_preview=ocr_preview,
     )
+    s3_bucket = os.getenv("S3_SCREENSHOT_BUCKET", "digital-scam-shield-screenshots-ap-south-1")
+    s3_region = os.getenv("S3_SCREENSHOT_REGION", "ap-south-1")
+    s3_key = f"screenshots/{result.scan_id}-{safe_name}"
+    s3_client = boto3.client("s3", region_name=s3_region)
+    s3_client.put_object(
+        Bucket=s3_bucket,
+        Key=s3_key,
+        Body=raw_bytes,
+        ContentType=file.content_type or "application/octet-stream",
+    )
+    result.s3_bucket = s3_bucket
+    result.s3_key = s3_key
     return repo.save_scan(result)
 
 @router.post("/{scan_id}/enrich", response_model=ScanResult, summary="Enrich Scan Indicator with VirusTotal API v3 (Cached)")
@@ -145,3 +161,63 @@ def forward_scan_to_sentinel(scan_id: str, repo: RepositoryType = Depends(get_re
     if not result.get("sent") and result.get("status") != "not_configured":
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=result.get("detail", "Sentinel ingestion failed"))
     return {"scan_id": scan_id, "sentinel": result}
+
+
+class IpLookupRequest(BaseModel):
+    ip: str
+
+
+@router.post("/ip", summary="Lookup IP Reputation (AbuseIPDB) and Geolocation Including City")
+async def lookup_ip_indicator(
+    payload: IpLookupRequest,
+    repo: RepositoryType = Depends(get_repository),
+) -> Dict[str, Any]:
+    lookup = await perform_ip_lookup(payload.ip)
+    score = int(lookup.get("abuseConfidenceScore", 0))
+    if score >= 80:
+        risk_level = "Critical"
+    elif score >= 50:
+        risk_level = "High Risk"
+    elif score >= 15:
+        risk_level = "Suspicious"
+    else:
+        risk_level = "Safe"
+
+    location_str = ", ".join(
+        [part for part in [lookup.get("city"), lookup.get("region"), lookup.get("country")] if part and part != "Unknown"]
+    ) or "Unknown location"
+
+    scan_record = ScanResult(
+        scan_id=f"SCN-{uuid4().hex[:8].upper()}",
+        channel="ip",
+        target_preview=lookup["ip"],
+        risk_score=score,
+        risk_level=risk_level,
+        scam_category="IP Reputation & Geolocation Lookup",
+        indicators=[
+            f"AbuseIPDB Confidence: {score}% ({lookup.get('totalReports', 0)} reports)",
+            f"GeoIP Location: {location_str}",
+            f"ISP / ASN: {lookup.get('isp', 'Unknown')} ({lookup.get('asn', 'Unknown')})",
+        ],
+        explanation=(
+            f"IP {lookup['ip']} scored {score}% abuse confidence on AbuseIPDB with "
+            f"{lookup.get('totalReports', 0)} reports in {location_str} ({lookup.get('isp', 'Unknown')})."
+        ),
+        recommendations=[
+            "Cross-check associated domains, logs, or recent alerts before taking containment action.",
+            "Consider blocking or adding to watchlist if abuse confidence remains elevated.",
+        ],
+        engine_stage="abuseipdb+geoip",
+        created_at_utc=datetime.now(timezone.utc),
+        threat_intel={"ip_lookup": lookup},
+    )
+
+    saved = repo.save_scan(scan_record)
+    if getattr(saved, "risk_score", 0) >= sentinel_service.auto_ingest_min_risk:
+        _forward_scan_to_sentinel(saved, source_action="auto_high_risk", triggered_by="ip_lookup")
+
+    return {
+        **lookup,
+        "scan_id": saved.scan_id,
+        "incident": saved.model_dump(mode="json"),
+    }

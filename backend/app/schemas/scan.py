@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
-ScanChannel = Literal["url", "message", "email", "screenshot"]
+ScanChannel = Literal["url", "message", "email", "screenshot", "ip"]
 RiskLevel = Literal["Safe", "Suspicious", "High Risk", "Critical"]
 
 
@@ -52,6 +52,8 @@ class ScanResult(BaseModel):
     engine_stage: str
     created_at_utc: datetime
     extracted_text_preview: Optional[str] = None
+    s3_bucket: Optional[str] = None
+    s3_key: Optional[str] = None
     threat_intel: Optional[Dict[str, Any]] = None
 
 

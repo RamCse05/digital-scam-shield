@@ -14,6 +14,7 @@ import {
   forwardScanToSentinel,
   requestSandboxDetonation,
   requestThreatIntelEnrichment,
+  lookupIpReputation,
   submitScanAnalysis,
   submitScreenshotScan,
   triggerSoarAction,
@@ -21,6 +22,7 @@ import {
 
 const CHANNELS = [
   { id: 'url', label: 'URL' },
+  { id: 'ip', label: 'IP' },
   { id: 'message', label: 'SMS / WhatsApp' },
   { id: 'email', label: 'Email' },
   { id: 'screenshot', label: 'Screenshot OCR' },
@@ -44,6 +46,9 @@ export default function App() {
   })
   const [selectedIncident, setSelectedIncident] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [ipResult, setIpResult] = useState(null)
+  const [ipLoading, setIpLoading] = useState(false)
+  const [ipError, setIpError] = useState('')
   const [busyAction, setBusyAction] = useState('')
   const [isAdmin, setIsAdmin] = useState(false)
   const [adminStatus, setAdminStatus] = useState('')
@@ -114,13 +119,34 @@ export default function App() {
     setActiveNav('incidents')
   }
 
+  const handleIpLookup = async (e) => {
+    e.preventDefault()
+    setIpError('')
+    setIpResult(null)
+    if (!inputValue.trim()) {
+      setIpError('Enter an IPv4 or IPv6 address to check.')
+      return
+    }
+    setIpLoading(true)
+    try {
+      const data = await lookupIpReputation(inputValue.trim())
+      setIpResult(data)
+      await loadBackendState()
+      await loadBackendState()
+    } catch (err) {
+      setIpError(err.message)
+    } finally {
+      setIpLoading(false)
+    }
+  }
+
   const handleAnalyzeSubmit = async (e) => {
     e.preventDefault()
     setErrorMessage('')
 
     if (channel === 'screenshot') {
       if (!selectedFile) {
-        setErrorMessage('Select a PNG, JPG, or WEBP screenshot (max 5 MB).')
+        setErrorMessage('Select a PNG, JPG, or WEBP screenshot (max 10 MB).')
         return
       }
       setIsSubmitting(true)
@@ -318,62 +344,178 @@ export default function App() {
                 ))}
               </div>
 
-              <form onSubmit={handleAnalyzeSubmit} className="mt-4 space-y-4">
-                {channel === 'screenshot' ? (
-                  <div>
-                    <label
-                      htmlFor="screenshot-input"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                    >
-                      Upload Screenshot (PNG, JPG, WEBP — max 5 MB)
-                    </label>
-                    <input
-                      id="screenshot-input"
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) =>
-                        setSelectedFile(e.target.files?.[0] || null)
-                      }
-                      className="mt-2 block w-full text-xs text-slate-500 file:mr-4 file:cursor-pointer file:rounded-md file:border-0 file:bg-blue-600 file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500"
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <label
-                      htmlFor="scam-input"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-                    >
-                      {channel === 'url'
-                        ? 'Suspicious URL (passive inspection + sandbox workflow)'
-                        : 'Suspicious Message / Email Body'}
-                    </label>
-                    <textarea
-                      id="scam-input"
-                      rows={4}
-                      value={inputValue}
-                      onChange={(e) => setInputValue(e.target.value)}
-                      placeholder={
-                        channel === 'url'
-                          ? 'http://sbi-kyc-update.verify-now.test/login'
-                          : 'Paste suspicious SMS, WhatsApp lure, or email text...'
-                      }
-                      className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0b101d] dark:text-slate-100"
-                    />
-                  </div>
-                )}
+              {channel === 'ip' ? (
+                <div className="mt-4 space-y-4">
+                  <form onSubmit={handleIpLookup} className="space-y-3">
+                    <div>
+                      <label
+                        htmlFor="ip-lookup-input"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        IP Reputation & Geolocation Lookup (AbuseIPDB + IPVoid Style)
+                      </label>
+                      <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                        <input
+                          id="ip-lookup-input"
+                          type="text"
+                          value={inputValue}
+                          onChange={(e) => setInputValue(e.target.value)}
+                          placeholder="Enter IPv4 or IPv6 address (e.g. 8.8.8.8 or 185.220.101.1)..."
+                          className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0b101d] dark:text-slate-100"
+                        />
+                        <button
+                          type="submit"
+                          disabled={ipLoading}
+                          className="cursor-pointer rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                        >
+                          {ipLoading ? 'Checking IP...' : 'Check IP'}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
 
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="cursor-pointer rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-                  >
-                    {isSubmitting
-                      ? 'Running Analysis...'
-                      : 'Submit & Open Incident Workbench'}
-                  </button>
+                  {ipError && (
+                    <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
+                      {ipError}
+                    </div>
+                  )}
+
+                  {ipResult && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-[#0b101d]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+                            {ipResult.ip}
+                          </span>
+                          <span className="rounded-full border border-slate-300 px-2.5 py-0.5 text-[11px] font-semibold dark:border-slate-600">
+                            {ipResult.verdict}
+                          </span>
+                        </div>
+                        <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Abuse Confidence: <span className="text-blue-600 dark:text-blue-400">{ipResult.abuseConfidenceScore}%</span> ({ipResult.totalReports} reports)
+                        </div>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400">City: </span>
+                          <strong className="text-slate-800 dark:text-slate-100">{ipResult.city}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400">Region / Country: </span>
+                          <strong className="text-slate-800 dark:text-slate-100">
+                            {ipResult.region}, {ipResult.country} {ipResult.countryCode ? `(${ipResult.countryCode})` : ''}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400">ISP: </span>
+                          <strong className="text-slate-800 dark:text-slate-100">{ipResult.isp}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400">ASN / Org: </span>
+                          <strong className="text-slate-800 dark:text-slate-100">{ipResult.asn}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400">Usage Type: </span>
+                          <strong className="text-slate-800 dark:text-slate-100">{ipResult.usageType}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400">Domain: </span>
+                          <strong className="text-slate-800 dark:text-slate-100">{ipResult.domain}</strong>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-4 border-t border-slate-200 pt-2.5 text-xs dark:border-slate-800">
+                        <a
+                          href={`https://www.abuseipdb.com/check/${encodeURIComponent(ipResult.ip)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          Open on AbuseIPDB ↗
+                        </a>
+                        <a
+                          href={`https://www.ipvoid.com/ip/${encodeURIComponent(ipResult.ip)}/`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          Open on IPVoid ↗
+                        </a>
+                        {ipResult.incident && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedIncident(ipResult.incident)
+                              setActiveNav('incidents')
+                            }}
+                            className="cursor-pointer font-medium text-blue-600 hover:underline dark:text-blue-400"
+                          >
+                            Open Incident ({ipResult.scan_id}) →
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </form>
+              ) : (
+                <form onSubmit={handleAnalyzeSubmit} className="mt-4 space-y-4">
+                  {channel === 'screenshot' ? (
+                    <div>
+                      <label
+                        htmlFor="screenshot-input"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        Upload Screenshot (PNG, JPG, WEBP — max 10 MB)
+                      </label>
+                      <input
+                        id="screenshot-input"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) =>
+                          setSelectedFile(e.target.files?.[0] || null)
+                        }
+                        className="mt-2 block w-full text-xs text-slate-500 file:mr-4 file:cursor-pointer file:rounded-md file:border-0 file:bg-blue-600 file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label
+                        htmlFor="scam-input"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        {channel === 'url'
+                          ? 'Suspicious URL (passive inspection + sandbox workflow)'
+                          : 'Suspicious Message / Email Body'}
+                      </label>
+                      <textarea
+                        id="scam-input"
+                        rows={4}
+                        value={inputValue}
+                        onChange={(e) => setInputValue(e.target.value)}
+                        placeholder={
+                          channel === 'url'
+                            ? 'http://sbi-kyc-update.verify-now.test/login'
+                            : 'Paste suspicious SMS, WhatsApp lure, or email text...'
+                        }
+                        className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0b101d] dark:text-slate-100"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="cursor-pointer rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                    >
+                      {isSubmitting
+                        ? 'Running Analysis...'
+                        : 'Submit & Open Incident Workbench'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </section>
         </div>
